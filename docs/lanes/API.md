@@ -1,6 +1,6 @@
 # API Lane Notes (Worker 2)
 
-Status: **Implemented and verified with unit tests.**
+Status: **Implemented and verified — plan audit complete, all §8 A1–A5 gaps fixed.**
 
 Branch: `work/prototype-api`
 
@@ -21,14 +21,18 @@ Branch: `work/prototype-api`
    - `DemoProvider`: Enforces `mode="demo"` and `synthetic=True`.
    - `RealProvider`: Enforces `mode="real"` and `synthetic=False`.
 
-4. **`orion/nisar/api.py`**:
-   - Wired `DatasetProvider` into FastAPI.
-   - Added `GET /api/nisar/dataset`: Returns dataset mode, version, and synthetic disclosure.
-   - Added `GET /api/nisar/{aoi}/availability`: Informs frontend of layer readiness and comparison cohorts.
-   - Added `GET /healthz` and `GET /readyz`: Container lifecycle checks.
+4. **`orion/nisar/api.py`** — full §8 A1–A5 implementation:
+   - Wired `DatasetProvider` into FastAPI with provider injection (`create_app(..., provider=)`).
+   - `GET /api/nisar/dataset`: Returns dataset mode, version, and synthetic disclosure (§4.2).
+   - `GET /api/nisar/{aoi}/availability`: Full layer catalogue including `hh`, `hv`, `water`, `change`, `moves`, `fv` with explicit reasons (§4.3).
+   - `GET /healthz`: Always `{"status": "ok"}` (§4.4).
+   - `GET /readyz`: Returns 503 JSON when provider fails to load, 200 when ready (§4.4).
    - Fixed HV band selection (`indexes=asset.band`) and alpha mask handling (`style_render(..., mask=img.mask)`).
-   - Added `X-Echo-Dataset-Version`, `X-Echo-Data-Mode`, and `Cache-Control: no-store` response headers.
-   - Added `LegacyDirectoryProvider` for backward compatibility with unbundled local folders.
+   - Categorical tile resampling uses nearest-neighbor; gray layers use bilinear (§5).
+   - `X-Echo-Dataset-Version`, `X-Echo-Data-Mode`, `Cache-Control: no-store` on ALL responses including errors/attachments (§4.4).
+   - Demo mode CSV exports use `{aoi}_demo_{lon}_{lat}.csv` filename (§4.4).
+   - `events.geojson` attachment includes top-level `echo:mode` and `echo:dataset_version` provenance foreign members (§4.4).
+   - `LegacyDirectoryProvider` for backward compatibility with unbundled local folders.
 
 5. **`orion/nisar/serve.py`**:
    - Lightweight production entry point for Uvicorn (`orion.nisar.serve:app`).
@@ -37,5 +41,10 @@ Branch: `work/prototype-api`
 
 ## Verification Results
 
-- Backend tests: **72 passed in 2.68s** (`uv run pytest -q`)
-- Frontend tests: **5 passed in 91ms** (`node --test web/nisar-ui.test.cjs`)
+- Backend tests: **93 passed** (`uv run pytest tests/nisar -q`)
+- Frontend tests: **5 passed in ~91ms** (`node --test web/nisar-ui.test.cjs`)
+
+## AI Usage
+
+- Generated with AI assistance (Gemini) — reviewed by API lane
+- Files: `contracts.py`, `bundle.py`, `providers.py`, `api.py` (rewritten), `serve.py`, `test_contracts.py`, `test_bundle.py`, `test_providers.py`, `test_api_provider.py`, `test_serve.py`, `test_contract_suite.py`
