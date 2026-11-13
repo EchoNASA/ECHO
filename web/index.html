@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ORION</title>
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="map" role="region" aria-label="Map"></div>
+
+<header class="glass-panel topbar">
+  <strong class="brand mono">ORION</strong>
+  <nav role="tablist" aria-label="Screens">
+    <button role="tab" data-tab="search" aria-selected="true">Search</button>
+    <button role="tab" data-tab="change" aria-selected="false">Change</button>
+    <button role="tab" data-tab="review" aria-selected="false">Review</button>
+    <button role="tab" data-tab="discover" aria-selected="false">Discover</button>
+  </nav>
+  <span id="ledger" class="ledger mono" role="status"></span>
+  <label class="analyst mono">Analyst <input id="analyst" autocomplete="off" placeholder="name"></label>
+</header>
+
+<aside class="glass-panel rail" aria-label="Area and time filters">
+  <h2>Area &amp; time</h2>
+  <p class="mono dim" id="aoi-text">AOI –</p>
+  <button id="aoi-view" type="button">Use map view as AOI</button>
+  <label>From <input type="date" id="start"></label>
+  <label>To <input type="date" id="end"></label>
+  <fieldset><legend>Sensors</legend><div id="sensors" class="chips"></div></fieldset>
+  <label class="stack">Map scene <select id="scene" aria-label="Scene shown on the map"></select></label>
+</aside>
+
+<main class="glass-panel panel">
+  <section data-screen="search" aria-label="Search">
+    <form id="search-form" class="row">
+      <input id="q" class="grow" autocomplete="off" placeholder="newly built structures near a river" aria-label="Search text">
+      <button>Search</button>
+    </form>
+    <div class="row">
+      <label class="upload">Search by image <input type="file" id="img" accept="image/*"></label>
+      <button type="button" id="refine">Refine with my judgements</button>
+    </div>
+    <div class="row"><img id="query-img" class="query-img" alt="query image" hidden><p class="status mono" id="search-status" role="status"></p></div>
+    <div class="grid" id="results"></div>
+  </section>
+
+  <section data-screen="change" aria-label="Change analysis" hidden>
+    <div class="row">
+      <button id="run-detect" type="button">Detect changes in AOI</button>
+      <span class="status mono" id="detect-status" role="status"></span>
+    </div>
+    <div id="compare" class="compare" hidden>
+      <img id="cmp-before" alt="before image">
+      <img id="cmp-after" alt="after image">
+      <input type="range" id="cmp-slider" min="0" max="100" value="50" aria-label="Before/after divider position">
+    </div>
+    <label class="mono"><input type="checkbox" id="show-mag"> Show Stage-A change magnitude instead of after image</label>
+    <div id="cand-detail"></div>
+  </section>
+
+  <section data-screen="review" aria-label="Review queue" hidden>
+    <div class="row">
+      <select id="queue-status" aria-label="Queue">
+        <option value="pending">Pending</option>
+        <option value="confirmed">Confirmed</option>
+        <option value="rejected">Rejected</option>
+        <option value="suppressed">Suppressed</option>
+      </select>
+      <button id="export" type="button">Export selected</button>
+    </div>
+    <p class="status mono" id="rank-info" role="status"></p>
+    <ol class="queue" id="queue"></ol>
+  </section>
+
+  <section data-screen="discover" aria-label="Discovery" hidden>
+    <h2 id="cluster-title" class="mono">Choose "Similar" or "Cluster" on any result</h2>
+    <div class="grid" id="cluster-grid"></div>
+  </section>
+</main>
+
+<script src="vendor/maplibre-gl.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

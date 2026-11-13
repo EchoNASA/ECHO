@@ -1,0 +1,41 @@
+# Python & Bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Virtual Environments
+.venv/
+venv/
+ENV/
+env/
+
+# Large model weights / partial downloads
+models/
+*.part
+
+# Secrets and raw NISAR granules (never commit)
+.netrc
+*.h5
+deploy/
+
+# Satellite data and database (downloaded and generated at runtime)
+data/
+*.SAFE/
+*.SAFE.zip
+*.tif
+*.tiff
+*.cog
+*.sqlite
+*.sqlite3
+
+# Logs & Temporary Files
+*.log
+*.tmp
+*.temp
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
