@@ -98,6 +98,13 @@ Branch: `work/nepal-data-backend`. Own processing and backend tests; do not edit
   flooding/water-receding/surface-disturbance explainer rules can never fire from the real pipeline yet
   (only the land-cover-only rules can) — a real follow-up, not something to silently fake.
 
+- Regenerated the D5 sample bundle after D4 landed: `make_sample_bundle.py` now also crops
+  `context/worldcover.tif` (same window, since it's reprojected onto the identical full-AOI grid) into the
+  bundle. New bundle: 9.48 MB unzipped / 7.26 MB zipped, `reason` no longer mentions a missing WorldCover
+  layer, and its 700 events include real land-cover-aware drivers (uncertain 425, flooded vegetation 122,
+  harvest 69, biomass loss 53, crop growth 31) — the UI laptop now exercises the full real explainer, not a
+  pre-WorldCover stub. Re-zipped at `/tmp/nisar_sample_bundle.zip`.
+
 ## Next task
 None of D1-D5 remain open. A natural follow-up (not requested yet) would be computing per-date water masks
 across all 10 downloaded dates even though only 4 are compatible for Dance Card/change-detection, since

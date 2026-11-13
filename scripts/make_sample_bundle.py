@@ -63,6 +63,20 @@ def main(out_root):
             dst.write(data)
         print(f"cropped {src.name} -> {(dst_stack / src.name).stat().st_size / 1e6:.2f} MB")
 
+    wc_src = ROOT / "data" / "nisar" / AOI / "context" / "worldcover.tif"
+    if wc_src.exists():
+        with rasterio.open(wc_src) as r:
+            data = r.read(window=window)
+            profile = r.profile
+            profile.update(height=CROP_PX, width=CROP_PX, transform=r.window_transform(window))
+        dst_context = out_root / AOI / "context"
+        dst_context.mkdir(parents=True, exist_ok=True)
+        with rasterio.open(dst_context / "worldcover.tif", "w", **profile) as dst:
+            dst.write(data)
+        print(f"cropped worldcover.tif -> {(dst_context / 'worldcover.tif').stat().st_size / 1e6:.2f} MB")
+    else:
+        print("no worldcover.tif on this machine yet; bundle will omit it (explainer falls back to no-layer)")
+
     result = build(AOI, data_root=out_root, selected_dates=DATES)
     print("build reason:", result.reason)
     print("summary:", result.summary["water_km2"])
