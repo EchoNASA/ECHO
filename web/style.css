@@ -60,7 +60,7 @@ kbd { font-family: var(--font-mono); font-size: 11px; padding: 1px 5px; border: 
 
 /* ---------- top bar ---------- */
 .topbar { position: fixed; z-index: 20; left: 0; right: 0; top: 0; height: var(--top); display: flex; align-items: center; gap: 20px; padding: 0 16px; background: rgba(46,52,64,.86); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border-bottom: 1px solid var(--n3); }
-.brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.brand { display: flex; align-items: center; gap: 10px; min-width: 0; flex-shrink: 0; }
 .brand-text { display: flex; flex-direction: column; line-height: 1; }
 .brand-name { font-weight: 700; letter-spacing: .34em; font-size: 15px; }
 .brand-sub { font-size: 9.5px; letter-spacing: .14em; color: var(--n4); margin-top: 4px; }
@@ -399,7 +399,8 @@ button.tile:hover { border-color: rgba(136,192,208,.5); }
   .topbar { gap: 10px; padding: 0 12px; }
   .brand-sub, .link-status #app-status-text, .help-btn { display: none; }
   .brand svg { width: 24px; height: 24px; }
-  .brand-name { font-size: 14px; letter-spacing: .3em; }
+  .brand-name { font-size: 13px; letter-spacing: .08em; }
+  #dataset-badge { max-width: 92px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; }
   .tabs [role="tab"] { height: 32px; padding: 0 12px; }
   #sample-badge { padding: 0 6px; }
   .desk-only, .hud, .map-hint, .rail, .between, .maplibregl-ctrl-bottom-right { display: none !important; }

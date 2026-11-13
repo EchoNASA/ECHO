@@ -531,11 +531,15 @@ function highlightRegion() {
 function updateRegionLabels() {
   state.labels.forEach(m => m.remove()); state.labels = [];
   if (!state.ready || !state.outlines || !window.maplibregl) return;
-  for (const r of state.regions.slice(0, 30)) { // largest regions first; capped so the map stays readable
+  // Largest named-driver regions first, capped so the map stays readable. Uncertain regions get no label here:
+  // the dashed outline (events-uncertain layer) already marks "uncertain" on the map, so stacking an identical
+  // "UNCERTAIN ?" text box over every one of them (all of them, when an AOI has no WorldCover layer yet) just
+  // clutters the view with redundant copies of the same word instead of adding information.
+  for (const r of state.regions.filter(r => driverOf(r.feature) !== 'uncertain').slice(0, 30)) {
     const p = r.feature.properties || {}; if (!isNum(p.cx) || !isNum(p.cy)) continue;
-    const d = driverOf(r.feature), unc = d === 'uncertain', color = DRIVERS[d] || DRIVERS.uncertain;
-    const el = h('div', { class: `region-label mono${unc ? ' unc' : ''}`, 'aria-hidden': 'true' }, unc ? 'UNCERTAIN ?' : d.toUpperCase());
-    el.style.borderColor = color; if (!unc) el.style.color = color;
+    const d = driverOf(r.feature), color = DRIVERS[d] || DRIVERS.uncertain;
+    const el = h('div', { class: 'region-label mono', 'aria-hidden': 'true' }, d.toUpperCase());
+    el.style.borderColor = color; el.style.color = color;
     state.labels.push(new maplibregl.Marker({ element: el, anchor: 'bottom', offset: [0, -4] }).setLngLat([p.cx, p.cy]).addTo(state.map));
   }
 }
