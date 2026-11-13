@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+# Generated with AI assistance (Claude) — reviewed by lane E (orchestrator)
+"""Package the real, already-built Gandak/Rasuwa data (orion.nisar.build output under data/nisar/<aoi>/)
+into the bundle.json format orion.nisar.bundle.Bundle.load()/RealProvider expect.
+
+Honest about the raw/analysis split per AOI: every downloaded stack date gets hh/hv raster assets ("raw"),
+but water/change/moves/summary/events only exist for the subset of dates that are actually one compatible
+cohort (same grid, same catalogue config) -- the real limitation documented in docs/lanes/DATA.md, not
+something this script invents or hides. mode="real", synthetic=False throughout; no synthetic values appear
+anywhere in this bundle.
+"""
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+import rasterio
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from orion.nisar.config import MISSION_GAPS, aoi as get_aoi, data_root, manifest as get_manifest  # noqa: E402
+
+# The real, scientifically-compatible cohort per AOI (see docs/lanes/DATA.md Task 1/5). Every other
+# downloaded date for that AOI is still served as raw HH/HV imagery, just not part of the analysis.
+ANALYSIS_DATES = {
+    "nepal_gandak": ["2026-07-06", "2026-08-23", "2026-09-04", "2026-09-16", "2026-09-28", "2026-10-10"],
+    "nepal_rasuwa": ["2026-06-20", "2026-07-02", "2026-07-14", "2026-07-26", "2026-08-19",
+                     "2026-08-31", "2026-09-12", "2026-09-24", "2026-10-06", "2026-10-18"],
+}
+LIMITATIONS = {
+    "nepal_gandak": [
+        "2026-06-24, 2026-07-18, 2026-08-11 and 2026-10-22 use a different acquisition config (10 m pixels, "
+        "catalogue config 4005) than the 20 m analysis cohort (config 2005) and cannot be stacked with it "
+        "pixel-for-pixel; only raw HH/HV imagery is available for those dates, no water/change/Dance Card.",
+        "2026-11-03 shares the 20 m grid but uses a newer processing baseline (CRID P05036 vs the cohort's "
+        "P05023) and was conservatively excluded pending a cross-baseline radiometric check.",
+    ],
+    "nepal_rasuwa": [
+        "17 earlier acquisitions (Nov 2025-Jun 2026) are experimental-grade (X-prefix CRID, no production "
+        "alternative existed yet) and were not downloaded for analysis.",
+        "2026-10-30 uses a newer processing baseline (CRID P05036 vs the cohort's P05023) and was "
+        "conservatively excluded pending a cross-baseline radiometric check, same caution as Gandak.",
+    ],
+}
+
+
+def _sha(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while chunk := f.read(1 << 20):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _raster_meta(path: Path):
+    with rasterio.open(path) as r:
+        return {"crs": str(r.crs), "shape": [r.height, r.width],
+                "transform": [r.transform.a, r.transform.b, r.transform.c,
+                               r.transform.d, r.transform.e, r.transform.f],
+                "resolution_m": [abs(r.transform.a), abs(r.transform.e)]}
+
+
+def _find_stack(stack_dir: Path, track: str):
+    out = []
+    for p in sorted(stack_dir.glob(f"{track}_*.tif")):
+        date_part = p.stem.split("_")[-1]
+        out.append((f"{date_part[:4]}-{date_part[4:6]}-{date_part[6:8]}", p))
+    return sorted(out)
+
+
+def build_aoi_entry(aoi_name: str, root: Path, bundle_root: Path):
+    cfg = get_aoi(aoi_name)
+    stack_dir = root / aoi_name / "stack"
+    products_dir = root / aoi_name / "products"
+    dated_paths = _find_stack(stack_dir, cfg["track"])
+    raw_dates = [d for d, _ in dated_paths]
+    analysis_dates = [d for d in ANALYSIS_DATES.get(aoi_name, []) if d in raw_dates]
+
+    assets = []
+    for d, p in dated_paths:
+        rel = p.relative_to(bundle_root).as_posix()
+        meta = _raster_meta(p)
+        for layer, band in (("hh", 1), ("hv", 2)):
+            assets.append({"layer": layer, "date": d, "path": rel, "band": band, "kind": "gray",
+                            "encoding": "gamma0_db_float32", "nodata_is_nan": True, **meta})
+
+    water_dates = []
+    for d in analysis_dates:
+        wp = products_dir / f"water_{d}.tif"
+        if wp.exists():
+            water_dates.append(d)
+            meta = _raster_meta(wp)
+            assets.append({"layer": "water", "date": d, "path": wp.relative_to(bundle_root).as_posix(),
+                            "band": 1, "kind": "categorical", "encoding": "category_uint8", "nodata": 255, **meta})
+
+    avail_layers = {
+        "hh": {"per_date": True, "dates": raw_dates, "reason": None},
+        "hv": {"per_date": True, "dates": raw_dates, "reason": None},
+        "water": {"per_date": True, "dates": water_dates,
+                   "reason": None if water_dates else "no compatible analysis cohort built yet"},
+        "fv": {"per_date": False, "available": False, "reason": "No WorldCover-driven flooded-vegetation layer is written as its own raster yet"},
+    }
+    for layer, fname, nodata in (("change", "change.tif", 255), ("moves", "moves.tif", 0)):
+        fp = products_dir / fname
+        if fp.exists():
+            meta = _raster_meta(fp)
+            assets.append({"layer": layer, "date": None, "path": fp.relative_to(bundle_root).as_posix(),
+                            "band": 1, "kind": "categorical", "encoding": "category_uint8", "nodata": nodata, **meta})
+            avail_layers[layer] = {"per_date": False, "available": True, "reason": None}
+        else:
+            avail_layers[layer] = {"per_date": False, "available": False, "reason": "not built"}
+
+    summary_path = products_dir / "summary.json"
+    events_path = products_dir / "events.geojson"
+    summary_rel = summary_path.relative_to(bundle_root).as_posix() if summary_path.exists() else None
+    events_rel = events_path.relative_to(bundle_root).as_posix() if events_path.exists() else None
+
+    man = get_manifest(aoi_name)
+    comparison_groups = [{"id": f"{man['dates'].get(analysis_dates[0], {}).get('config', 'cohort')}-production",
+                           "dates": analysis_dates,
+                           "label": "One compatible grid/config, one production processing baseline"}] \
+        if analysis_dates else []
+
+    return {
+        "name": aoi_name, "bbox": list(cfg["bbox"]), "track": cfg["track"], "story": cfg["story"],
+        "stretch": cfg["stretch"], "dates": raw_dates, "has_summary": summary_rel is not None,
+        "availability": {
+            "status": "ready" if analysis_dates else "partial",
+            "raw_dates": raw_dates, "analysis_dates": analysis_dates,
+            "comparison_groups": comparison_groups, "layers": avail_layers,
+            "summary_available": summary_rel is not None, "events_available": events_rel is not None,
+            "limitations": LIMITATIONS.get(aoi_name, []),
+        },
+        "assets": assets, "summary_path": summary_rel, "events_path": events_rel,
+    }, {f: {} for f in []}  # (file registry filled by caller from referenced paths)
+
+
+def make_real_bundle(output_root, data_root_override=None):
+    bundle_root = Path(output_root).resolve()
+    bundle_root.mkdir(parents=True, exist_ok=True)
+    root = (Path(data_root_override) if data_root_override else data_root()).resolve()
+
+    aois = []
+    for aoi_name in ("nepal_gandak", "nepal_rasuwa"):
+        if not (root / aoi_name / "stack").exists():
+            continue
+        entry, _ = build_aoi_entry(aoi_name, root, bundle_root)
+        aois.append(entry)
+
+    provenance = {
+        "synthetic": False,
+        "source": "NASA NISAR L2 GCOV, Earthdata (ASF DAAC), commissioning-phase data",
+        "generator": "scripts/nisar_make_real_bundle.py", "generator_version": "1",
+        "parameters": {"aois": [a["name"] for a in aois]},
+        "exclusions": [item for a in aois for item in a["availability"]["limitations"]],
+        "validation_status": "orion.nisar.build() pipeline output; not independently peer-reviewed",
+        "limitations": ["Dates outside each AOI's analysis cohort are raw imagery only (no water/change/"
+                         "Dance Card); see each AOI's own limitations for why.",
+                         "Driver explanations are deterministic physics rules over measured dB/land-cover, "
+                         "not a calibrated statistical model -- confidence values are heuristic."],
+    }
+    (bundle_root / "provenance.json").write_text(json.dumps(provenance, sort_keys=True, separators=(",", ":")) + "\n")
+
+    referenced = {"provenance.json"}
+    for a in aois:
+        referenced.update(asset["path"] for asset in a["assets"])
+        if a["summary_path"]:
+            referenced.add(a["summary_path"])
+        if a["events_path"]:
+            referenced.add(a["events_path"])
+    files = {name: {"sha256": _sha(bundle_root / name), "bytes": (bundle_root / name).stat().st_size}
+             for name in sorted(referenced)}
+
+    manifest = {
+        "schema_version": 1, "dataset_id": "echo-real-v1", "mode": "real", "synthetic": False,
+        "title": "Dancing with the SARs — real NISAR observations (Nepal)",
+        "disclosure": "Real NISAR L2 GCOV radar observations from NASA's commissioning-phase mission data; "
+                      "see provenance.json for per-AOI compatibility limitations.",
+        "provenance_path": "provenance.json", "mission_gaps": list(MISSION_GAPS), "files": files, "aois": aois,
+    }
+    (bundle_root / "bundle.json").write_text(json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n")
+    return bundle_root
+
+
+if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output-root", required=True, type=Path)
+    parser.add_argument("--data-root", type=Path, default=None)
+    args = parser.parse_args()
+    print(make_real_bundle(args.output_root, args.data_root))
