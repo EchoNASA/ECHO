@@ -1,0 +1,123 @@
+# Generated with AI assistance (Codex) — reviewed by Person B
+name: NISAR demo image
+
+on:
+  pull_request:
+  push:
+    branches: [work/prototype-demo-deploy]
+  workflow_dispatch:
+    inputs:
+      publish_preview:
+        description: Publish the tested source revision to the configured Hugging Face Space
+        type: boolean
+        required: true
+        default: false
+
+jobs:
+  verify-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install locked environment
+        run: uv sync --frozen
+      - name: Tests
+        run: |
+          uv run pytest tests/nisar -m "not slow" -q
+          node --test web/
+      - name: Generate and validate deterministic bundle
+        run: |
+          uv run python scripts/nisar_make_demo.py --output-root /tmp/echo-demo-v1 --seed 20261114
+          uv run python -c 'from orion.nisar.bundle import Bundle; b=Bundle.load("/tmp/echo-demo-v1"); assert b.metadata.synthetic and b.metadata.mode == "demo"; print(b.metadata.dataset_version)'
+          sha256sum /tmp/echo-demo-v1/bundle.json > /tmp/manifest.sha256
+      - name: Build and inspect image
+        run: |
+          docker build -f Dockerfile.nisar -t echo-nisar:${GITHUB_SHA} .
+          docker image inspect echo-nisar:${GITHUB_SHA} --format '{{.Id}}' > /tmp/image.digest
+          docker image inspect echo-nisar:${GITHUB_SHA} --format '{{.Size}}' > /tmp/image.bytes
+          docker run --rm --network none --entrypoint python echo-nisar:${GITHUB_SHA} -c 'import hashlib,pathlib; print(hashlib.sha256(pathlib.Path("/opt/echo/data/echo-demo-v1/bundle.json").read_bytes()).hexdigest())' > /tmp/image-manifest.sha256
+          test "$(cut -d' ' -f1 /tmp/manifest.sha256)" = "$(cat /tmp/image-manifest.sha256)"
+      - name: Offline container smoke
+        run: |
+          docker run -d --rm --name echo-nisar-smoke --network none echo-nisar:${GITHUB_SHA}
+          trap 'docker stop echo-nisar-smoke >/dev/null 2>&1 || true' EXIT
+          for attempt in $(seq 1 30); do
+            if docker exec echo-nisar-smoke python -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:7860/readyz", timeout=2)' >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          docker exec -i echo-nisar-smoke python - <<'PY'
+          import json, urllib.request
+          from io import BytesIO
+          from PIL import Image
+          base = "http://127.0.0.1:7860"
+          def get(path):
+              with urllib.request.urlopen(base + path, timeout=5) as response:
+                  return response.status, response.headers, response.read()
+          assert json.loads(get("/readyz")[2])["status"] == "ready"
+          _, headers, body = get("/api/nisar/dataset")
+          assert json.loads(body)["synthetic"] is True
+          assert headers["X-Echo-Data-Mode"] == "demo"
+          _, _, aois = get("/api/nisar/aois")
+          assert json.loads(aois)[0]["name"] == "demo_gandak"
+          _, _, availability = get("/api/nisar/demo_gandak/availability")
+          assert json.loads(availability)["status"] == "ready"
+          _, _, series = get("/api/nisar/demo_gandak/series?lon=87.01&lat=27.55")
+          assert json.loads(series)["hh"]
+          _, _, csv = get("/api/nisar/demo_gandak/series.csv?lon=87.01&lat=27.55")
+          assert csv.startswith(b"date,hh_db,hv_db")
+          _, _, events = get("/api/nisar/demo_gandak/events.geojson")
+          assert json.loads(events)["echo:mode"] == "demo"
+          _, _, tile = get("/api/nisar/demo_gandak/tiles/hh/2026-10-01/10/759/430.png")
+          assert tile.startswith(b"\x89PNG\r\n\x1a\n")
+          assert max(Image.open(BytesIO(tile)).getchannel("A").get_flattened_data()) > 0
+          assert b"MapLibre" in get("/vendor/maplibre-gl.js")[2]
+          assert b"maplibre-gl.css" in get("/")[2]
+          print("offline smoke passed")
+          PY
+      - name: Record build identifiers
+        run: |
+          {
+            echo "commit=${GITHUB_SHA}"
+            echo "manifest=$(cat /tmp/image-manifest.sha256)"
+            echo "image_digest=$(cat /tmp/image.digest)"
+            echo "image_bytes=$(cat /tmp/image.bytes)"
+            echo "public_url=not published"
+          } > release-record.txt
+          cat release-record.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nisar-release-record-${{ github.sha }}
+          path: release-record.txt
+      - name: Publish preview source to Hugging Face Space
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_preview
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_SPACE_ID: ${{ vars.HF_SPACE_ID }}
+          REVISION: ${{ github.sha }}
+        run: |
+          test -n "$HF_TOKEN" && test -n "$HF_SPACE_ID"
+          stage="$RUNNER_TEMP/echo-hf-space"
+          mkdir -p "$stage"
+          git archive "$REVISION" Dockerfile.nisar requirements-deploy.txt .dockerignore \
+            orion/__init__.py orion/config.py \
+            orion/nisar/__init__.py orion/nisar/api.py orion/nisar/bundle.py \
+            orion/nisar/config.py orion/nisar/contracts.py orion/nisar/moves.py \
+            orion/nisar/providers.py orion/nisar/serve.py orion/nisar/style.py \
+            scripts/nisar_make_demo.py web | tar -x -C "$stage"
+          mv "$stage/Dockerfile.nisar" "$stage/Dockerfile"
+          printf 'https://user:%s@huggingface.co\n' "$HF_TOKEN" > "$RUNNER_TEMP/hf-credentials"
+          chmod 600 "$RUNNER_TEMP/hf-credentials"
+          git config --global credential.helper "store --file=$RUNNER_TEMP/hf-credentials"
+          git clone "https://huggingface.co/spaces/${HF_SPACE_ID}" "$RUNNER_TEMP/space-repo"
+          cp -a "$stage"/. "$RUNNER_TEMP/space-repo"/
+          git -C "$RUNNER_TEMP/space-repo" config user.name "github-actions[bot]"
+          git -C "$RUNNER_TEMP/space-repo" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C "$RUNNER_TEMP/space-repo" add -A
+          git -C "$RUNNER_TEMP/space-repo" commit -m "Preview ${REVISION}"
+          git -C "$RUNNER_TEMP/space-repo" push origin main
+          rm -f "$RUNNER_TEMP/hf-credentials"
