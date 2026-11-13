@@ -1,0 +1,77 @@
+# Generated with AI assistance (Claude) — reviewed by lane E (orchestrator)
+"""Layer styling: what each named layer looks like on the map, and the plain-language legend text that goes with
+it. render() never needs the network, the DB, or any heavy library — numpy only."""
+import numpy as np
+
+from orion.nisar.moves import MOVES
+
+LAYERS = {
+    "hh": {"kind": "gray", "range": (-25.0, 0.0), "per_date": True},
+    "hv": {"kind": "gray", "range": (-32.0, -12.0), "per_date": True},
+    "water": {"kind": "categorical", "per_date": True},
+    "fv": {"kind": "categorical", "per_date": True},
+    "change": {"kind": "categorical", "per_date": False},
+    "moves": {"kind": "categorical", "per_date": False},
+}
+
+LEGENDS = {
+    "hh": {"title": "HH backscatter", "units": "dB", "stops": [[-25, "#000000", "dark"], [0, "#ffffff", "bright"]],
+           "explain": "How strongly the radar signal bounces straight back. Smooth water is dark; rough or "
+                      "double-bounce surfaces are bright."},
+    "hv": {"title": "HV backscatter", "units": "dB", "stops": [[-32, "#000000", "dark"], [-12, "#ffffff", "bright"]],
+           "explain": "Cross-polarized return, mostly from scattering inside vegetation canopies. Brighter means "
+                      "more leaf/branch volume."},
+    "water": {"title": "Open water", "units": "", "stops": [[1, "#1f6feb", "water"]],
+              "explain": "Smooth open water reflects the radar away like a mirror, so it looks very dark in HH; "
+                         "this layer marks those pixels."},
+    "fv": {"title": "Flooded vegetation", "units": "", "stops": [[1, "#2ea043", "flooded vegetation"]],
+           "explain": "Water under plants creates a double bounce (water -> stem -> radar), making HH much "
+                      "brighter than in the dry season even though it still looks like forest from above."},
+    "change": {"title": "HH change", "units": "", "stops": [[1, "#d29922", "brighter"], [2, "#1f6feb", "darker"]],
+               "explain": "Amber = the surface got brighter between the two dates (often new water under "
+                          "vegetation, or a drier/rougher surface). Blue = it got darker (often new open water)."},
+    "moves": {"title": "Dance Card: yearly move", "units": "",
+              "stops": [[1, "#8b949e", "steady"], [2, "#1f6feb", "pulse"], [3, "#d73a49", "step"],
+                        [4, "#2ea043", "cycle"], [5, "#a371f7", "irregular"]],
+              "explain": "How this pixel's whole year behaved: steady (little change), pulse (rose and fell back, "
+                         "like a flood), step (changed once and stayed changed, like debris or clearing), cycle "
+                         "(rose then fell on a crop-like schedule), or irregular (none of the above)."},
+}
+
+_CATEGORY_COLOURS = {
+    "water": {1: (0x1f, 0x6f, 0xeb)},
+    "fv": {1: (0x2e, 0xa0, 0x43)},
+    "change": {1: (0xd2, 0x99, 0x22), 2: (0x1f, 0x6f, 0xeb)},
+    "moves": {i: tuple(int(c[j:j + 2], 16) for j in (1, 3, 5)) for i, c in enumerate(
+        ["#000000", "#8b949e", "#1f6feb", "#d73a49", "#2ea043", "#a371f7"]) if i > 0},
+}
+
+
+def _render_gray(data, lo, hi):
+    band = data[0]
+    u8 = np.round((np.clip(band, lo, hi) - lo) / (hi - lo) * 255)
+    u8 = np.nan_to_num(u8, nan=0).astype(np.uint8)
+    rgb = np.stack([u8, u8, u8])
+    alpha = np.where(np.isfinite(band), 255, 0).astype(np.uint8)
+    return rgb, alpha
+
+
+def _render_categorical(layer, data):
+    codes = data[0]
+    colours = _CATEGORY_COLOURS[layer]
+    rgb = np.zeros((3, *codes.shape), np.uint8)
+    alpha = np.zeros(codes.shape, np.uint8)
+    for code, (r, g, b) in colours.items():
+        m = codes == code
+        rgb[0][m], rgb[1][m], rgb[2][m] = r, g, b
+        alpha[m] = 255
+    return rgb, alpha
+
+
+def render(layer, data):
+    """data: (bands, H, W) as read from the file. Returns (rgb uint8 (3,H,W), alpha uint8 (H,W))."""
+    spec = LAYERS[layer]
+    if spec["kind"] == "gray":
+        lo, hi = spec["range"]
+        return _render_gray(data, lo, hi)
+    return _render_categorical(layer, data)

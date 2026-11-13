@@ -1,86 +1,87 @@
+<!-- Generated with AI assistance (pi/GPT) — reviewed by lane B / pending human review -->
 <!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ORION</title>
+<title>ORION · Dancing with the SARs</title>
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <link rel="stylesheet" href="style.css">
 </head>
-<body>
-<div id="map" role="region" aria-label="Map"></div>
-
+<body class="nisar-app">
 <header class="glass-panel topbar">
   <strong class="brand mono">ORION</strong>
   <nav role="tablist" aria-label="Screens">
-    <button role="tab" data-tab="search" aria-selected="true">Search</button>
-    <button role="tab" data-tab="change" aria-selected="false">Change</button>
-    <button role="tab" data-tab="review" aria-selected="false">Review</button>
-    <button role="tab" data-tab="discover" aria-selected="false">Discover</button>
+    <button role="tab" data-tab="dance" aria-selected="true">Dance</button>
+    <button role="tab" data-tab="story" aria-selected="false">Story</button>
   </nav>
-  <span id="ledger" class="ledger mono" role="status"></span>
-  <label class="analyst mono">Analyst <input id="analyst" autocomplete="off" placeholder="name"></label>
+  <span class="mono dim app-subtitle">Dancing with the SARs</span>
+  <span id="app-status" class="status mono" role="status">Connecting to local data…</span>
 </header>
-
-<aside class="glass-panel rail" aria-label="Area and time filters">
-  <h2>Area &amp; time</h2>
-  <p class="mono dim" id="aoi-text">AOI –</p>
-  <button id="aoi-view" type="button">Use map view as AOI</button>
-  <label>From <input type="date" id="start"></label>
-  <label>To <input type="date" id="end"></label>
-  <fieldset><legend>Sensors</legend><div id="sensors" class="chips"></div></fieldset>
-  <label class="stack">Map scene <select id="scene" aria-label="Scene shown on the map"></select></label>
-</aside>
-
-<main class="glass-panel panel">
-  <section data-screen="search" aria-label="Search">
-    <form id="search-form" class="row">
-      <input id="q" class="grow" autocomplete="off" placeholder="newly built structures near a river" aria-label="Search text">
-      <button>Search</button>
-    </form>
-    <div class="row">
-      <label class="upload">Search by image <input type="file" id="img" accept="image/*"></label>
-      <button type="button" id="refine">Refine with my judgements</button>
+<main class="nisar-main">
+  <section data-screen="dance" aria-label="Dance">
+    <div class="dance-layout">
+      <aside class="glass-panel dance-controls" aria-label="Radar controls">
+        <h1>Watch the surface change</h1>
+        <p class="dim">Real radar observations. Different brightness does not, by itself, establish a cause.</p>
+        <label class="stack">Study area <select id="aoi" aria-label="Study area"></select></label>
+        <p id="track-info" class="mono dim"></p>
+        <label class="stack">Map layer <select id="layer" aria-label="Map layer"></select></label>
+        <div id="legend" aria-label="Selected layer legend"></div>
+        <fieldset class="compare-controls">
+          <legend>Compare · right side</legend>
+          <label class="stack">Layer <select id="compare-layer" aria-label="Comparison layer"></select></label>
+          <label class="stack">Date <select id="compare-date" aria-label="Comparison date"></select></label>
+          <label><input id="compare-enabled" type="checkbox" checked> Enable swipe comparison</label>
+        </fieldset>
+        <button id="refresh" type="button">Refresh processing status</button>
+        <p id="area-status" class="status" role="status"></p>
+      </aside>
+      <div class="dance-center">
+        <div class="glass-panel time-panel">
+          <div class="row"><button id="play" type="button" disabled>Play</button><strong id="selected-date" class="mono">No dates loaded</strong><span class="dim">UTC acquisition dates</span></div>
+          <div id="date-track" class="date-track" aria-label="Acquisition timeline"></div>
+          <input id="date-slider" type="range" min="0" max="1" value="0" disabled aria-label="Acquisition date">
+          <div class="time-endpoints mono"><span id="date-first"></span><span id="date-last"></span></div>
+          <ul id="gap-notes" class="gap-notes"></ul>
+        </div>
+        <div id="map-stage" class="map-stage glass-panel" role="region" aria-label="Interactive radar comparison map">
+          <div id="dance-map" class="radar-map"></div>
+          <div id="compare-map" class="radar-map compare-map" aria-hidden="true"></div>
+          <span id="map-label" class="map-label map-label-left mono"></span>
+          <span id="compare-label" class="map-label map-label-right mono"></span>
+          <div id="swipe-line" class="swipe-line" aria-hidden="true"></div>
+          <label class="swipe-control">Swipe divider<input id="swipe" type="range" min="0" max="100" value="50" aria-label="Before/after divider position"></label>
+          <p id="map-status" class="map-notice" role="status"></p>
+        </div>
+        <div class="glass-panel spot-panel">
+          <h2>Explore a location</h2>
+          <p id="spot-status" class="status" role="status">Click the map to inspect HH / HV radar returns.</p>
+          <svg id="series-chart" class="series-chart" aria-label="Radar time series"></svg>
+          <a id="spot-csv" hidden>Download this spot (CSV)</a>
+          <p class="dim fine-print">Backscatter is measured in dB. Gaps are missing observations, not interpolated measurements.</p>
+        </div>
+      </div>
+      <aside class="dance-results" aria-label="Area findings">
+        <div id="dashboard" class="glass-panel dashboard" aria-live="polite"></div>
+        <div class="glass-panel event-panel">
+          <h2>Candidate changes</h2>
+          <label><input id="show-events" type="checkbox" checked> Show change-region outlines</label>
+          <p class="dim fine-print">Colours identify proposed drivers, not confirmed causes. Dashed outlines mean uncertain.</p>
+          <div id="driver-legend" class="driver-legend"></div>
+          <div id="event-detail"><p class="dim">Click a coloured region for evidence and limitations.</p></div>
+        </div>
+      </aside>
     </div>
-    <div class="row"><img id="query-img" class="query-img" alt="query image" hidden><p class="status mono" id="search-status" role="status"></p></div>
-    <div class="grid" id="results"></div>
   </section>
-
-  <section data-screen="change" aria-label="Change analysis" hidden>
-    <div class="row">
-      <button id="run-detect" type="button">Detect changes in AOI</button>
-      <span class="status mono" id="detect-status" role="status"></span>
-    </div>
-    <div id="compare" class="compare" hidden>
-      <img id="cmp-before" alt="before image">
-      <img id="cmp-after" alt="after image">
-      <input type="range" id="cmp-slider" min="0" max="100" value="50" aria-label="Before/after divider position">
-    </div>
-    <label class="mono"><input type="checkbox" id="show-mag"> Show Stage-A change magnitude instead of after image</label>
-    <div id="cand-detail"></div>
-  </section>
-
-  <section data-screen="review" aria-label="Review queue" hidden>
-    <div class="row">
-      <select id="queue-status" aria-label="Queue">
-        <option value="pending">Pending</option>
-        <option value="confirmed">Confirmed</option>
-        <option value="rejected">Rejected</option>
-        <option value="suppressed">Suppressed</option>
-      </select>
-      <button id="export" type="button">Export selected</button>
-    </div>
-    <p class="status mono" id="rank-info" role="status"></p>
-    <ol class="queue" id="queue"></ol>
-  </section>
-
-  <section data-screen="discover" aria-label="Discovery" hidden>
-    <h2 id="cluster-title" class="mono">Choose "Similar" or "Cluster" on any result</h2>
-    <div class="grid" id="cluster-grid"></div>
+  <section data-screen="story" aria-label="Story" hidden>
+    <div class="glass-panel story-intro"><h1>Follow the observations</h1><p>Choose a study area to explore the radar evidence. Findings are estimates; a story is not proof of a cause.</p></div>
+    <div id="story-cards" class="story-cards"></div>
   </section>
 </main>
-
 <script src="vendor/maplibre-gl.js"></script>
-<script src="app.js"></script>
+<script type="module" src="common.js"></script>
+<script type="module" src="chart.js"></script>
+<script type="module" src="nisar.js"></script>
 </body>
 </html>

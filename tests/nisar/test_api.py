@@ -1,0 +1,69 @@
+# Generated with AI assistance (Claude) — reviewed by lane E (orchestrator)
+import json
+
+import numpy as np
+import pytest
+import rasterio
+from fastapi.testclient import TestClient
+from rasterio.transform import Affine
+
+from orion.nisar.api import create_app
+from orion.nisar.build import build
+
+
+def _write_stack(path, hh_db, hv_db, crs="EPSG:32645"):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    stack = np.stack([hh_db, hv_db]).astype(np.float32)
+    with rasterio.open(path, "w", driver="GTiff", dtype=stack.dtype, count=2,
+                       height=stack.shape[1], width=stack.shape[2], crs=crs,
+                       transform=Affine(20, 0, 500000.0, 0, -20, 3100000.0), nodata=float("nan")) as dst:
+        dst.write(stack)
+        dst.descriptions = ("hh", "hv")
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    import orion.nisar.config as cfg
+    monkeypatch.setitem(cfg.AOIS, "test_aoi", {"bbox": (0, 0, 1, 1), "track": "001A_001", "exclude_dates": [],
+                                                "dry_ref": (), "display_res_m": 20, "stretch": False, "story": "t"})
+    hh = np.full((30, 30), -10.0, np.float32)
+    hv = np.full((30, 30), -18.0, np.float32)
+    dates = ["2026-06-01", "2026-06-13", "2026-06-25", "2026-07-07", "2026-07-19", "2026-07-31", "2026-08-12"]
+    for d in dates:
+        _write_stack(tmp_path / "test_aoi" / "stack" / f"001A_001_{d.replace('-', '')}.tif", hh, hv)
+    build("test_aoi", data_root=tmp_path)
+    return TestClient(create_app(tmp_path))
+
+
+def test_aois_lists_test_aoi(client):
+    names = [a["name"] for a in client.get("/api/nisar/aois").json()]
+    assert "test_aoi" in names
+
+
+def test_layers_have_legends(client):
+    layers = client.get("/api/nisar/layers").json()
+    assert "hh" in layers and layers["hh"]["explain"]
+
+
+def test_summary_route(client):
+    s = client.get("/api/nisar/test_aoi/summary").json()
+    assert len(s["dates"]) == 7
+
+
+def test_series_outside_aoi_404(client):
+    r = client.get("/api/nisar/test_aoi/series", params={"lon": 90.0, "lat": 45.0})
+    assert r.status_code == 404 and r.json()["detail"] == "point outside AOI"
+
+
+def test_unknown_aoi_404(client):
+    assert client.get("/api/nisar/doesnotexist/summary").status_code == 404
+
+
+def test_unknown_layer_404(client):
+    r = client.get("/api/nisar/test_aoi/tiles/notalayer/2026-06-01/10/0/0.png")
+    assert r.status_code == 404 and "hh" in r.json()["detail"]
+
+
+def test_events_route(client):
+    r = client.get("/api/nisar/test_aoi/events")
+    assert r.status_code == 200 and r.json()["type"] == "FeatureCollection"
