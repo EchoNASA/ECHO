@@ -10,6 +10,7 @@ from typing import Optional
 
 import numpy as np
 from fastapi import FastAPI, HTTPException, Response
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 import pyproj
 import rasterio
@@ -86,8 +87,18 @@ class LegacyDirectoryProvider:
         cfg = AOIS[aoi]
         stack_dir = self.root / aoi / "stack"
         dated = [d for d, _ in _find_stack(stack_dir, cfg["track"])]
-        has_summary = (self.root / aoi / "products" / "summary.json").exists()
-        has_events = (self.root / aoi / "products" / "events.geojson").exists()
+        products_dir = self.root / aoi / "products"
+        has_summary = (products_dir / "summary.json").exists()
+        has_events = (products_dir / "events.geojson").exists()
+
+        water_dates = sorted(
+            d for d, _ in _find_stack(stack_dir, cfg["track"])
+            if (products_dir / f"water_{d.replace('-', '')}.tif").exists()
+            or (products_dir / f"water_{d}.tif").exists()
+        )
+        has_change = (products_dir / "change.tif").exists()
+        has_moves = (products_dir / "moves.tif").exists()
+
         return {
             "aoi": aoi,
             "dataset_version": "legacy-unbundled",
@@ -98,6 +109,24 @@ class LegacyDirectoryProvider:
             "layers": {
                 "hh": {"per_date": True, "dates": dated, "reason": None if dated else "No data"},
                 "hv": {"per_date": True, "dates": dated, "reason": None if dated else "No data"},
+                "water": {"per_date": True, "dates": water_dates, "reason": None if water_dates else "Not built"},
+                "change": {
+                    "per_date": False,
+                    "available": has_change,
+                    "date_a": None,
+                    "date_b": None,
+                    "reason": None if has_change else "Not built",
+                },
+                "moves": {
+                    "per_date": False,
+                    "available": has_moves,
+                    "reason": None if has_moves else "Not built",
+                },
+                "fv": {
+                    "per_date": False,
+                    "available": False,
+                    "reason": "Flood vulnerability not generated for legacy unbundled data",
+                },
             },
             "summary_available": has_summary,
             "events_available": has_events,
@@ -224,13 +253,19 @@ def create_app(
 
     @app.get("/readyz")
     def readyz():
-        meta = provider.dataset()
-        return {
-            "status": "ready",
-            "dataset_id": meta.get("dataset_id"),
-            "dataset_version": meta.get("dataset_version"),
-            "mode": meta.get("mode"),
-        }
+        try:
+            meta = provider.dataset()
+            return {
+                "status": "ready",
+                "dataset_id": meta.get("dataset_id"),
+                "dataset_version": meta.get("dataset_version"),
+                "mode": meta.get("mode"),
+            }
+        except Exception as e:
+            return JSONResponse(
+                status_code=503,
+                content={"status": "unavailable", "detail": str(e)},
+            )
 
     @app.get("/api/nisar/dataset")
     def dataset():
@@ -281,6 +316,14 @@ def create_app(
             raise HTTPException(404, f"unknown AOI {aoi!r}")
         except UnavailableProduct as e:
             raise HTTPException(404, str(e))
+        # Inject top-level provenance foreign members (§4.4)
+        try:
+            meta = provider.dataset()
+            data = dict(data)
+            data["echo:mode"] = meta.get("mode")
+            data["echo:dataset_version"] = meta.get("dataset_version")
+        except Exception:
+            pass
         return Response(
             json.dumps(data),
             media_type="application/geo+json",
@@ -306,7 +349,10 @@ def create_app(
 
         try:
             with Reader(str(asset.path)) as r:
-                img = r.tile(x, y, z, indexes=asset.band)
+                # Use nearest-neighbor for categorical layers to avoid interpolating
+                # discrete class codes; use bilinear for continuous gray (dB) layers.
+                resampling = "nearest" if asset.kind == "categorical" else "bilinear"
+                img = r.tile(x, y, z, indexes=asset.band, resampling_method=resampling)
         except TileOutsideBounds:
             return Response(status_code=204)
         except Exception as e:
@@ -338,10 +384,15 @@ def create_app(
             f"{d},{h if h is not None else ''},{v if v is not None else ''}"
             for d, h, v in zip(s["dates"], s["hh"], s["hv"])
         ]
+        try:
+            mode = provider.dataset().get("mode", "real")
+        except Exception:
+            mode = "real"
+        prefix = f"{aoi}_demo" if mode == "demo" else aoi
         return Response(
             "\n".join(lines),
             media_type="text/csv",
-            headers={"Content-Disposition": f'attachment; filename="{aoi}_{lon}_{lat}.csv"'}
+            headers={"Content-Disposition": f'attachment; filename="{prefix}_{lon}_{lat}.csv"'}
         )
 
     if web_dir is not None and Path(web_dir).is_dir():
