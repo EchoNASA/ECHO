@@ -1,30 +1,106 @@
-// Generated with AI assistance (pi/GPT) — reviewed by lane B / pending human review
-import { h, getJSON } from './common.js';
-import { renderChart } from './chart.js';
+// Generated with AI assistance (Claude Code) — reviewed by lane UI / pending human review
+import {
+  h, getJSON, validDate, dayNum, daysBetween, fmtDate, fmtShort, isNum, timelineGaps, waterEntries, peakWater,
+  storySteps, explanationOf, driverOf, regionList, confidenceSegments, niceScale, tilesForBbox,
+} from './common.js';
+import { renderChart, renderWaterChart } from './chart.js';
 
 const BASE = '/api/nisar';
 const $ = id => document.getElementById(id);
-const day = date => Date.parse(`${date}T00:00:00Z`) / 86400000;
-const validDate = date => typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(day(date));
-const fmt = (value, digits = 2) => typeof value === 'number' && Number.isFinite(value) ? value.toLocaleString(undefined, { maximumFractionDigits: digits }) : 'Unavailable';
-const title = value => String(value).replaceAll('_', ' ');
-const COLORS = {
-  'flooding': '#4ba3ff', 'water receding': '#ffbb54', 'flooded vegetation': '#a5e65d',
-  'biomass loss': '#ef718b', 'crop growth': '#48cbb3', 'harvest': '#d9a3ff',
-  'surface disturbance': '#f07c48', 'uncertain': '#d0d5e0',
+const body = document.body;
+const SVGNS = 'http://www.w3.org/2000/svg';
+const fmt = (value, digits = 1) => isNum(value) ? value.toLocaleString('en-US', { maximumFractionDigits: digits, minimumFractionDigits: 0 }) : '—';
+const signed = v => isNum(v) ? `${v < 0 ? '▼ −' : '▲ +'}${Math.abs(v).toFixed(1)} dB` : '—';
+const titleCase = value => String(value).replaceAll('_', ' ').replace(/\b\w/g, c => c.toUpperCase());
+const PASS_LAYERS = ['hh', 'hv', 'water', 'fv'];
+const PERIOD_LAYERS = ['change', 'moves'];
+const DERIVED = new Set(['water', 'fv', 'change', 'moves']);
+const AGGREGATE = new Set(['change', 'moves']);
+const CODES = { hh: 'HH', hv: 'HV', water: 'WATER MASK', fv: 'FLOODED VEG', change: 'CHANGE Δ', moves: 'YEARLY MOVE' };
+// Proposed-driver colours (Nord Aurora/Frost). Uncertain is drawn dashed with no fill, never a confident colour.
+const DRIVERS = {
+  'flooding': '#5E81AC', 'water receding': '#8FBCBB', 'flooded vegetation': '#81A1C1', 'biomass loss': '#BF616A',
+  'crop growth': '#A3BE8C', 'harvest': '#EBCB8B', 'surface disturbance': '#D08770', 'uncertain': '#D8DEE9',
 };
-const state = { aois: [], layers: {}, aoi: null, dates: [], summary: null, modeGaps: [],
+const MOVE_INFO = {
+  steady: { hint: 'no real change', icon: 'M2 6 H20' },
+  pulse: { hint: 'up, then back', icon: 'M2 9 H7 L11 2 L15 9 H20' },
+  step: { hint: 'jumps and stays', icon: 'M2 9 H10 V3 H20' },
+  cycle: { hint: 'seasonal rhythm', icon: 'M2 6 C5 0 8 0 11 6 S17 12 20 6' },
+  irregular: { hint: 'no clear pattern', icon: 'M2 7 L5 3 L8 9 L10 4 L13 8 L16 2 L20 7' },
+};
+const ICON = {
+  check: 'M5 12l5 5 9-10', warn: 'M12 3l10 18H2z M12 10v5M12 18h.01', info: 'M12 11v6M12 7.5h.01',
+  download: 'M12 4v11M7 10l5 5 5-5M5 20h14', compare: 'M12 2v20', refresh: 'M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7',
+};
+const params = new URLSearchParams(location.search);
+const SAMPLE = params.has('fixture') || params.has('sample');
+
+const state = {
+  aois: [], layers: {}, aoi: null, dates: [], summary: null, summaryStatus: 'none', modeGaps: [],
   map: null, compareMap: null, ready: false, generation: 0, pointGeneration: 0,
-  events: { type: 'FeatureCollection', features: [] }, series: null, timer: null, summaryCache: new Map() };
+  events: { type: 'FeatureCollection', features: [] }, eventsStatus: 'none', regions: [], selected: -1,
+  series: null, marker: null, timer: null, speed: 1, summaryCache: new Map(),
+  layer: 'hh', date: null, outlines: true, comparing: false, compareLayer: 'hh', compareDate: null, swipe: 50,
+  view: 'findings', toastKey: null, toastTimer: null,
+};
 const areaPath = (suffix, aoi = state.aoi) => `${BASE}/${encodeURIComponent(aoi.name)}/${suffix}`;
 
+function svgIcon(d, { size = 16, stroke = 'currentColor', width = 2, fill = 'none', dash } = {}) {
+  const svg = document.createElementNS(SVGNS, 'svg');
+  for (const [k, v] of Object.entries({ width: size, height: size, viewBox: '0 0 24 24', fill, stroke, 'stroke-width': width, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' })) svg.setAttribute(k, String(v));
+  if (dash) svg.setAttribute('stroke-dasharray', dash);
+  const path = document.createElementNS(SVGNS, 'path'); path.setAttribute('d', d); svg.append(path);
+  return svg;
+}
+function moveIcon(name, color) {
+  const svg = document.createElementNS(SVGNS, 'svg');
+  for (const [k, v] of Object.entries({ width: 22, height: 12, viewBox: '0 0 22 12', 'aria-hidden': 'true' })) svg.setAttribute(k, v);
+  const path = document.createElementNS(SVGNS, 'path');
+  for (const [k, v] of Object.entries({ d: MOVE_INFO[name]?.icon || 'M2 6 H20', fill: 'none', stroke: color, 'stroke-width': 1.8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })) path.setAttribute(k, v);
+  svg.append(path); return svg;
+}
+const safeColor = c => /^#[\da-f]{3,8}$/i.test(c) ? c : '#4C566A';
+function trackParts(track) {
+  const m = /^(\d+)([AD])_(\d+)$/.exec(track || '');
+  return m ? { track: m[1], dir: m[2] === 'A' ? 'ASC' : 'DESC', frame: m[3] } : null;
+}
+function trackLine(aoi) {
+  const t = trackParts(aoi?.track);
+  return t ? `TRK ${t.track} · ${t.dir} · FRM ${t.frame} · 12-DAY` : `TRACK ${aoi?.track || 'UNKNOWN'}`;
+}
+
+/* ---------------- status, banners, toast ---------------- */
+function linkStatus(kind, text) { $('app-status').dataset.state = kind; $('app-status-text').textContent = text; }
+function netError(message) {
+  $('net-banner').hidden = !message; $('net-detail').textContent = message || '';
+  body.classList.toggle('with-banner', !!message || !$('sample-banner').hidden);
+  if (message) linkStatus('error', 'OFFLINE');
+}
+function toast(kind, message, actions = [], key = null) {
+  if (key && key === state.toastKey) return;
+  state.toastKey = key; clearTimeout(state.toastTimer);
+  const el = $('map-toast');
+  const color = kind === 'warn' ? '#D08770' : '#D8DEE9';
+  const iconPath = kind === 'warn' ? ICON.warn : 'M12 11v6M12 7.5h.01';
+  const icon = kind === 'warn' ? svgIcon(iconPath, { stroke: color }) : svgIcon(iconPath, { stroke: color });
+  if (kind !== 'warn') { const c = document.createElementNS(SVGNS, 'circle'); c.setAttribute('cx', 12); c.setAttribute('cy', 12); c.setAttribute('r', 9); icon.prepend(c); }
+  const row = actions.length ? h('div', { class: 'row-gap' }, actions.map(([label, fn, primary]) => h('button', { type: 'button', class: `btn${primary ? ' btn-p' : ''}`, onclick: () => { hideToast(); fn(); } }, label))) : null;
+  el.replaceChildren(icon, h('div', { style: 'flex:1' }, h('div', {}, message), row));
+  el.hidden = false;
+  state.toastTimer = setTimeout(hideToast, actions.length ? 9000 : 6000);
+}
+function hideToast() { $('map-toast').hidden = true; state.toastKey = null; }
+
+/* ---------------- tabs & help ---------------- */
 function showTab(name) {
   document.querySelectorAll('[data-screen]').forEach(el => { el.hidden = el.dataset.screen !== name; });
-  document.querySelectorAll('[role="tab"]').forEach(el => el.setAttribute('aria-selected', String(el.dataset.tab === name)));
+  document.querySelectorAll('.tabs [role="tab"]').forEach(el => el.setAttribute('aria-selected', String(el.dataset.tab === name)));
+  body.dataset.screenActive = name;
   if (name !== 'dance') pause();
   else requestAnimationFrame(() => { state.map?.resize(); state.compareMap?.resize(); });
 }
-document.querySelectorAll('[role="tab"]').forEach((el, i, tabs) => {
+document.querySelectorAll('.tabs [role="tab"]').forEach((el, i, tabs) => {
   el.addEventListener('click', () => showTab(el.dataset.tab));
   el.addEventListener('keydown', event => {
     if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
@@ -32,323 +108,841 @@ document.querySelectorAll('[role="tab"]').forEach((el, i, tabs) => {
     next.focus(); showTab(next.dataset.tab);
   });
 });
+$('help').addEventListener('click', () => {
+  const open = $('help-pop').hidden; $('help-pop').hidden = !open; $('help').setAttribute('aria-expanded', String(open));
+});
 
-function layerOptions(select) {
-  select.replaceChildren();
-  for (const [label, keys] of [['Radar', ['hh','hv']], ['What changed', ['water','change']], ['Dances', ['moves']]]) {
-    const group = h('optgroup', { label });
-    keys.filter(key => state.layers[key]).forEach(key => group.append(h('option', { value: key }, state.layers[key].title || key)));
-    if (group.children.length) select.append(group);
+/* ---------------- layers & legend ---------------- */
+const layerAvailable = key => !!state.layers[key] && (!DERIVED.has(key) || !!state.summary);
+function layerSwatch(key) {
+  const stops = (state.layers[key]?.stops || []).map(s => safeColor(s[1]));
+  if (!stops.length) return '#4C566A';
+  if (state.layers[key]?.units === 'dB') return `linear-gradient(90deg, ${stops.join(', ')})`;
+  if (stops.length === 1) return stops[0];
+  const step = 100 / stops.length;
+  return `linear-gradient(90deg, ${stops.map((c, i) => `${c} ${i * step}% ${(i + 1) * step}%`).join(', ')})`;
+}
+function layerUnit(key) {
+  const info = state.layers[key]; if (!info) return '';
+  if (!layerAvailable(key)) return 'N/A';
+  if (info.units) return info.units;
+  return key === 'change' ? 'Δ dB' : key === 'moves' ? 'class' : 'mask';
+}
+function renderLayerLists() {
+  for (const [id, keys] of [['pass-layers', PASS_LAYERS], ['period-layers', PERIOD_LAYERS]]) {
+    $(id).replaceChildren(...keys.filter(k => state.layers[k]).map(key => {
+      const sw = h('span', { class: 'sw' }); sw.style.background = layerSwatch(key);
+      const available = layerAvailable(key);
+      return h('button', { type: 'button', class: 'row-btn', 'aria-pressed': String(state.layer === key), disabled: !available,
+        title: available ? (state.layers[key].explain || '') : 'Available after this area finishes processing', onclick: () => setLayer(key) },
+        sw, h('span', { class: 't' }, state.layers[key].title || key), h('span', { class: 'u' }, layerUnit(key)));
+    }));
   }
+  $('m-layer-sw').style.background = layerSwatch(state.layer);
+  $('m-layer-code').textContent = CODES[state.layer] || state.layer.toUpperCase();
+  $('m-layer').setAttribute('aria-label', `Map layer: ${state.layers[state.layer]?.title || state.layer}. Open layers`);
 }
-function legend() {
-  const info = state.layers[$('layer').value];
-  $('legend').replaceChildren();
-  if (!info) return;
-  $('legend').append(h('h2', {}, info.title), h('p', { class: 'dim' }, info.explain || ''),
-    h('p', { class: 'mono' }, `Units: ${info.units || 'categorical'}`));
-  const list = h('ul', { class: 'swatches' });
-  for (const [value, color, label] of info.stops || []) {
-    const swatch = h('span', { class: 'swatch', 'aria-hidden': 'true' });
-    swatch.style.backgroundColor = /^#[\da-f]{3,8}$/i.test(color) ? color : '#999';
-    list.append(h('li', {}, swatch, `${label ?? value}`));
+function legendBody(key, compact = false) {
+  const info = state.layers[key]; if (!info) return [];
+  const stops = info.stops || [];
+  const out = [];
+  if (info.units === 'dB' && stops.length >= 2) {
+    const lo = stops[0][0], hi = stops.at(-1)[0];
+    const grad = h('div', { class: 'grad' }); grad.style.background = layerSwatch(key);
+    const ticks = [0, 1, 2, 3].map(i => Math.round(lo + (hi - lo) * i / 3));
+    out.push(h('div', {}, grad, h('div', { class: 'ticks mono' }, ticks.map((t, i) => h('span', {}, i === 3 ? `${t} dB` : `${t}`))),
+      compact ? null : h('div', { class: 'legend-ends' }, h('span', {}, stops[0][2] || 'low'), h('span', {}, stops.at(-1)[2] || 'high'))));
+  } else if (key === 'moves') {
+    out.push(h('div', { class: 'legend-grid' }, stops.map(([, color, label]) => h('div', {}, moveIcon(label, safeColor(color)), label))));
+  } else if (key === 'change') {
+    const range = state.dates.length ? `SUMMARY · ${fmtShort(state.dates[0])} → ${fmtShort(state.dates.at(-1))}` : 'SUMMARY · WHOLE PERIOD';
+    out.push(h('div', { class: 'legend-rows' }, stops.map(([, color, label]) => {
+      const sw = h('span', { class: 'chip-sw' }); sw.style.background = safeColor(color);
+      return h('div', {}, sw, `${/bright/i.test(label) ? '▲ Got ' : /dark/i.test(label) ? '▼ Got ' : ''}${label}`);
+    }), h('div', { class: 'mono fine warn' }, range)));
+  } else {
+    out.push(h('div', { class: 'legend-rows' }, stops.map(([, color, label]) => {
+      const sw = h('span', { class: 'chip-sw' }); sw.style.background = safeColor(color);
+      return h('div', {}, sw, `${label} on this pass`);
+    }), compact ? null : h('div', { class: 'dim' }, h('span', { class: 'chip-sw empty' }), 'Not detected · transparent')));
   }
-  $('legend').append(list);
+  return out;
 }
-function pause() { clearInterval(state.timer); state.timer = null; $('play').textContent = 'Play'; }
-function allGaps() {
-  const entries = [...state.modeGaps, ...(state.summary?.gaps || [])];
-  const seen = new Set();
-  return entries.filter(gap => {
-    if (!Array.isArray(gap) || !validDate(gap[0]) || !validDate(gap[1])) return false;
-    const key = JSON.stringify(gap); if (seen.has(key)) return false; seen.add(key); return true;
-  });
+function renderLegend() {
+  const key = state.layer, info = state.layers[key];
+  if (!info) { $('legend').replaceChildren(); return; }
+  const more = h('details', {}, h('summary', {}, (() => { const s = svgIcon('M12 11v6M12 7.5h.01', { size: 14 }); const c = document.createElementNS(SVGNS, 'circle'); c.setAttribute('cx', 12); c.setAttribute('cy', 12); c.setAttribute('r', 9); s.prepend(c); return s; })(), 'What does this mean?'),
+    h('p', {}, info.explain || 'No description available.'));
+  $('legend').replaceChildren(
+    h('div', { class: 'row-between' }, h('span', { class: 'eyebrow' }, `Legend · ${info.title || key}`), h('span', { class: 'mono fine' }, layerUnit(key))),
+    ...legendBody(key), more);
 }
-function timeline() {
-  const dates = state.dates;
-  const slider = $('date-slider');
-  $('date-track').replaceChildren(); $('gap-notes').replaceChildren();
-  slider.disabled = !dates.length; $('play').disabled = dates.length < 2 || !state.summary;
-  $('compare-date').replaceChildren(...dates.map(date => h('option', { value: date }, date)));
+function setLayer(key) {
+  if (!layerAvailable(key)) return;
+  state.layer = key; renderLayerLists(); renderLegend(); refreshMaps(); renderHud();
+  if (state.comparing) renderCompare();
+}
+
+/* ---------------- timeline ---------------- */
+const allGaps = () => timelineGaps(state.dates, [...state.modeGaps, ...(state.summary?.gaps || [])]);
+function trackPct(date) {
+  const first = dayNum(state.dates[0]), last = dayNum(state.dates.at(-1));
+  return last === first ? 50 : Math.max(0, Math.min(100, 100 * (dayNum(date) - first) / (last - first)));
+}
+function renderTimeline() {
+  const track = $('date-track'), dates = state.dates;
+  const few = dates.length < 2;
+  $('play').disabled = few; $('prev').disabled = few; $('next').disabled = few; $('compare-open').disabled = few; $('m-compare').disabled = few;
+  const reason = dates.length ? 'Play and Compare need at least two passes' : 'No passes ingested yet';
+  for (const id of ['play', 'compare-open', 'm-compare']) $(id).title = few ? reason : '';
   if (!dates.length) {
-    $('selected-date').textContent = 'No ingested dates yet'; $('date-first').textContent = ''; $('date-last').textContent = '';
-    for (const [a,b,reason] of allGaps()) $('gap-notes').append(h('li', {}, `${a} → ${b}: ${reason}`));
+    track.replaceChildren(h('div', { class: 'tl-empty' }, state.aoi ? 'No passes ingested for this area yet.' : 'Loading passes…'));
+    $('pass-no').textContent = ''; $('selected-date').textContent = 'No dates loaded'; $('pass-water').textContent = '';
     return;
   }
-  const first = day(dates[0]), last = day(dates.at(-1));
-  slider.min = first; slider.max = last === first ? first + 1 : last; slider.step = 1; slider.value = first;
-  $('date-first').textContent = dates[0]; $('date-last').textContent = dates.at(-1);
-  const pct = date => last === first ? 50 : 100 * (day(date) - first) / (last - first);
-  const gaps = allGaps();
-  dates.slice(1).forEach((date, i) => {
-    if (day(date) - day(dates[i]) > 13) gaps.push([dates[i], date, 'No acquisitions between these visits']);
+  const first = dayNum(dates[0]), last = dayNum(dates.at(-1));
+  const nodes = [];
+  // month labels at real month starts
+  const start = new Date(first * 86400000), end = new Date(last * 86400000);
+  for (let d = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + (start.getUTCDate() > 1 ? 1 : 0), 1)); d <= end; d.setUTCMonth(d.getUTCMonth() + 1)) {
+    const iso = d.toISOString().slice(0, 10);
+    const el = h('span', { class: 'tl-month', 'aria-hidden': 'true' }, fmtShort(iso).slice(3)); el.style.left = `${trackPct(iso)}%`;
+    if (trackPct(iso) < 92) nodes.push(el);
+  }
+  // measured water silhouette (only when a summary exists)
+  const water = waterEntries(state.summary);
+  if (water.length > 1 && last > first) {
+    const max = Math.max(...water.map(([, v]) => v)) || 1;
+    const svg = document.createElementNS(SVGNS, 'svg');
+    for (const [k, v] of Object.entries({ class: 'tl-spark', viewBox: '0 0 1000 40', preserveAspectRatio: 'none', 'aria-hidden': 'true' })) svg.setAttribute(k, v);
+    const gaps = allGaps(); const runs = [[]];
+    water.forEach(([d, v], i) => {
+      if (i > 0 && gaps.some(([a, b]) => dayNum(a) < dayNum(d) && dayNum(b) > dayNum(water[i - 1][0]))) runs.push([]);
+      runs.at(-1).push([trackPct(d) * 10, 40 - v / max * 38]);
+    });
+    for (const run of runs.filter(r => r.length > 1)) {
+      const p = document.createElementNS(SVGNS, 'path');
+      p.setAttribute('d', `M${run[0][0]},40 L${run.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' L')} L${run.at(-1)[0]},40 Z`);
+      p.setAttribute('fill', '#5E81AC'); p.setAttribute('fill-opacity', '.28'); svg.append(p);
+    }
+    nodes.push(svg);
+  }
+  for (const [a, b, why] of allGaps()) {
+    if (dayNum(b) < first || dayNum(a) > last) continue;
+    const l = trackPct(a), r = trackPct(b);
+    const gap = h('div', { class: 'tl-gap hatch', title: `No usable data ${a} → ${b}: ${why}` });
+    gap.style.left = `${l}%`; gap.style.width = `${Math.max(0.5, r - l)}%`; nodes.push(gap);
+    const label = h('span', { class: 'tl-gap-label', 'aria-hidden': 'true' }, `NO DATA · ${why}`); label.style.left = `${(l + r) / 2}%`; nodes.push(label);
+  }
+  nodes.push(h('div', { class: 'tl-base' }));
+  if (state.comparing && state.date && state.compareDate) {
+    const [a, b] = [state.date, state.compareDate].sort();
+    const win = h('div', { class: 'tl-window', id: 'tl-window' }); win.style.left = `${trackPct(a)}%`; win.style.width = `${trackPct(b) - trackPct(a)}%`; nodes.push(win);
+  }
+  dates.forEach((date, i) => {
+    const tick = h('button', { type: 'button', class: 'date-tick', 'data-date': date, 'aria-label': `Pass ${i + 1}, ${fmtDate(date)}`, title: fmtDate(date), onclick: () => { pause(); selectDate(date); } }, h('span', {}));
+    tick.style.left = `${trackPct(date)}%`; nodes.push(tick);
   });
-  for (const [a,b,reason] of gaps) {
-    $('gap-notes').append(h('li', {}, `${a} → ${b}: ${reason}`));
-    if (day(b) < first || day(a) > last) continue;
-    const gap = h('div', { class: 'acquisition-gap', title: `${reason}: ${a} → ${b}` });
-    gap.style.left = `${Math.max(0, pct(a))}%`; gap.style.width = `${Math.max(0, Math.min(100, pct(b)) - Math.max(0, pct(a)))}%`;
-    $('date-track').append(gap);
-  }
-  for (const date of dates) {
-    const tick = h('button', { type: 'button', class: 'date-tick', title: date, 'aria-label': `Select ${date}`, onclick: () => { pause(); selectDate(date); } });
-    tick.style.left = `${pct(date)}%`; $('date-track').append(tick);
-  }
-  $('compare-date').value = dates.at(-1);
+  nodes.push(h('div', { class: 'tl-head', id: 'tl-head', 'aria-hidden': 'true' }), h('div', { class: 'tl-diamond', id: 'tl-diamond', 'aria-hidden': 'true' }));
+  const firstLbl = h('span', { class: 'tl-foot' }, fmtDate(dates[0])); firstLbl.style.left = '0';
+  const mid = h('span', { class: 'tl-foot mid' }, `${dates.length} PASS${dates.length === 1 ? '' : 'ES'} · SPACED BY REAL TIME`); mid.style.left = '50%'; mid.style.transform = 'translateX(-50%)';
+  const lastLbl = h('span', { class: 'tl-foot' }, fmtDate(dates.at(-1))); lastLbl.style.right = '0';
+  nodes.push(firstLbl, mid, lastLbl);
+  track.replaceChildren(...nodes);
+  updateTimelineMarks();
 }
-function selectedDate() {
-  const value = Number($('date-slider').value);
-  return state.dates.reduce((best, date) => !best || Math.abs(day(date)-value) < Math.abs(day(best)-value) ? date : best, null);
+function updateTimelineMarks() {
+  const i = state.dates.indexOf(state.date);
+  document.querySelectorAll('.date-tick').forEach((el, k) => {
+    el.classList.toggle('active', k === i); el.classList.toggle('past', k < i);
+    el.classList.toggle('cmp', state.comparing && el.dataset.date === state.compareDate && k !== i);
+    el.setAttribute('aria-current', k === i ? 'date' : 'false');
+  });
+  if ($('tl-head') && state.date) { $('tl-head').style.left = `${trackPct(state.date)}%`; $('tl-diamond').style.left = `${trackPct(state.date)}%`; }
+  if ($('tl-window') && state.compareDate) {
+    const [a, b] = [state.date, state.compareDate].sort();
+    $('tl-window').style.left = `${trackPct(a)}%`; $('tl-window').style.width = `${trackPct(b) - trackPct(a)}%`;
+  }
+  $('pass-no').textContent = i >= 0 ? `Pass ${i + 1} of ${state.dates.length} · UTC` : '';
+  $('selected-date').textContent = state.date ? fmtDate(state.date) : 'No dates loaded';
+  const w = state.summary?.water_km2?.[state.date];
+  $('pass-water').textContent = isNum(w) ? `water ${fmt(w)} km² est.` : state.summary ? 'water — no estimate' : 'raw radar · findings pending';
 }
 function selectDate(date) {
   if (!state.dates.includes(date)) return;
-  $('date-slider').value = day(date); $('date-slider').setAttribute('aria-valuetext', date);
-  $('selected-date').textContent = date;
-  document.querySelectorAll('.date-tick').forEach(el => el.classList.toggle('active', el.title === date));
-  refreshMaps();
-  if (state.series) renderChart($('series-chart'), state.series, { highlightDate: date });
+  state.date = date;
+  updateTimelineMarks(); renderHud(); refreshMaps(); updateWaterMarker(); renderMobilePeak();
+  if (state.series) renderChart($('series-chart'), state.series, { highlightDate: date, gaps: allGaps() });
+  if (state.comparing) renderCompare();
 }
-$('date-slider').addEventListener('input', () => { pause(); selectDate(selectedDate()); });
-$('play').addEventListener('click', () => {
+function step(delta) {
+  if (state.dates.length < 2) return;
+  const i = state.dates.indexOf(state.date);
+  selectDate(state.dates[(i + delta + state.dates.length) % state.dates.length]);
+}
+function pause() {
+  clearInterval(state.timer); state.timer = null; body.classList.remove('playing');
+  $('play').setAttribute('aria-label', 'Play through passes'); $('hud-rec').classList.remove('on');
+}
+function play() {
   if (state.timer) { pause(); return; }
   if (state.dates.length < 2) return;
-  $('play').textContent = 'Pause';
-  state.timer = setInterval(() => selectDate(state.dates[(state.dates.indexOf(selectedDate()) + 1) % state.dates.length]), 1000);
+  body.classList.add('playing'); $('play').setAttribute('aria-label', 'Pause'); $('hud-rec').classList.add('on');
+  state.timer = setInterval(() => step(1), 1000 / state.speed);
+}
+$('play').addEventListener('click', play);
+$('prev').addEventListener('click', () => { pause(); step(-1); });
+$('next').addEventListener('click', () => { pause(); step(1); });
+$('speed').addEventListener('click', () => {
+  const speeds = [1, 2, 0.5]; state.speed = speeds[(speeds.indexOf(state.speed) + 1) % speeds.length];
+  const label = state.speed === 0.5 ? '½×' : `${state.speed}×`;
+  $('speed').textContent = label; $('speed').setAttribute('aria-label', `Playback speed ${state.speed}x`);
+  if (state.timer) { pause(); play(); }
 });
 
-function baseStyle() { return { version: 8, sources: {}, layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#101820' } }] }; }
+/* ---------------- HUD ---------------- */
+function renderHud() {
+  const t = trackParts(state.aoi?.track);
+  $('hud-code').textContent = `NISAR · L-SAR · ${CODES[state.layer] || ''}${t ? ` · TRK ${t.track} ${t.dir}` : ''}`;
+  $('hud-date').textContent = AGGREGATE.has(state.layer) ? 'WHOLE PERIOD' : state.date || '—';
+}
+function updateScale() {
+  if (!state.map) return;
+  const lat = state.map.getCenter().lat, zoom = state.map.getZoom();
+  const mpp = 40075016.686 * Math.cos(lat * Math.PI / 180) / (512 * 2 ** zoom);
+  const s = niceScale(mpp, 96);
+  $('hud-scale-bar').style.width = `${s.px}px`; $('hud-scale-label').textContent = s.label;
+}
+const lonLat = (lng, lat) => `${Math.abs(lat).toFixed(4)}°${lat >= 0 ? 'N' : 'S'}  ${Math.abs(lng).toFixed(4)}°${lng >= 0 ? 'E' : 'W'}`;
+
+/* ---------------- maps ---------------- */
+function baseStyle() { return { version: 8, sources: {}, layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#242933' } }] }; }
 async function initMaps() {
   if (!window.maplibregl) throw new Error('The vendored map library did not load.');
   if (typeof maplibregl.supported === 'function' && !maplibregl.supported()) throw new Error('WebGL is unavailable. Enable hardware acceleration to view the radar map.');
-  state.map = new maplibregl.Map({ container: 'dance-map', style: baseStyle(), center: [84.2,27.3], zoom: 7, attributionControl: false });
-  state.compareMap = new maplibregl.Map({ container: 'compare-map', style: baseStyle(), center: [84.2,27.3], zoom: 7, interactive: false, attributionControl: false });
+  state.map = new maplibregl.Map({ container: 'dance-map', style: baseStyle(), center: [84.2, 27.3], zoom: 7, attributionControl: false });
+  state.compareMap = new maplibregl.Map({ container: 'compare-map', style: baseStyle(), center: [84.2, 27.3], zoom: 7, interactive: false, attributionControl: false });
   state.map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
   state.map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: 'NISAR · NASA / ISRO · ASF DAAC' }), 'bottom-left');
-  state.map.on('move', () => state.compareMap.jumpTo({ center: state.map.getCenter(), zoom: state.map.getZoom(), bearing: state.map.getBearing(), pitch: state.map.getPitch() }));
+  state.map.on('move', () => {
+    state.compareMap.jumpTo({ center: state.map.getCenter(), zoom: state.map.getZoom(), bearing: state.map.getBearing(), pitch: state.map.getPitch() });
+    updateScale();
+  });
+  state.map.on('mousemove', e => { $('hud-cursor').textContent = `${lonLat(e.lngLat.lng, e.lngLat.lat)} · CURSOR`; });
+  // MapLibre ignores 404 tiles silently; availability is probed in probeLayer(). Other tile failures surface here.
   for (const map of [state.map, state.compareMap]) map.on('error', event => {
-    if (!state.summary) return;
-    const message = event.error?.message || 'Map layer could not be loaded';
-    $('map-status').textContent = /404|not found/i.test(message) ? 'This layer/date is not available yet. Choose another layer or refresh after processing.' : `Map: ${message}`;
+    if (event.sourceId !== 'radar' || event.error?.status === 404) return;
+    toast('warn', `Map tiles could not load: ${event.error?.message || 'unknown error'}`, [], 'tile-error');
   });
   state.map.on('click', event => {
-    if (!state.aoi || !state.summary) return;
-    const feature = $('show-events').checked && state.map.getLayer('events-fill') ? state.map.queryRenderedFeatures(event.point, { layers: ['events-fill', 'events-line', 'events-uncertain'] })[0] : null;
-    if (feature) showEvent(feature);
-    loadSpot(event.lngLat.lng, event.lngLat.lat);
+    if (!state.aoi) return;
+    const ids = ['events-fill', 'events-line', 'events-uncertain'].filter(id => state.map.getLayer(id));
+    const feature = state.outlines && ids.length ? state.map.queryRenderedFeatures(event.point, { layers: ids })[0] : null;
+    if (feature) {
+      const idx = Number(feature.properties?._idx);
+      const pos = state.regions.findIndex(r => r.idx === idx);
+      if (pos >= 0) showRegion(pos);
+      if (matchMedia('(max-width: 760px)').matches) return; // phone: an outline tap opens only the evidence sheet
+    }
+    loadSpot(event.lngLat.lng, event.lngLat.lat, feature);
   });
   await Promise.all([state.map, state.compareMap].map(map => new Promise(resolve => map.once('load', resolve))));
-  state.ready = true; refreshMaps(); fitArea();
+  state.ready = true; updateScale(); refreshMaps(); eventLayers(); fitArea();
 }
 function fitArea() {
   const bbox = state.aoi?.bbox;
   if (state.ready && Array.isArray(bbox) && bbox.length === 4 && bbox.every(Number.isFinite)) {
-    state.map.fitBounds([[bbox[0],bbox[1]],[bbox[2],bbox[3]]], { padding: 35, duration: 650 });
+    const mobile = matchMedia('(max-width: 760px)').matches;
+    const padding = mobile ? { top: 70, bottom: 200, left: 20, right: 70 } : { top: 40, bottom: 170, left: (body.classList.contains('panels-collapsed') ? 84 : 352), right: 392 };
+    state.map.fitBounds([[bbox[0], bbox[1]], [bbox[2], bbox[3]]], { padding, duration: 650 });
   }
+}
+function tileUrl(layer, date, aoi = state.aoi) {
+  return `${areaPath('tiles', aoi)}/${encodeURIComponent(layer)}/${encodeURIComponent(date)}/{z}/{x}/{y}.png`;
 }
 function raster(map, layer, date) {
+  if (!map) return;
+  const url = state.aoi && date && layer && layerAvailable(layer) ? tileUrl(layer, date) : null;
+  const src = map.getSource('radar');
+  if (src && src.tiles?.[0] === url) return;
   if (map.getLayer('radar')) map.removeLayer('radar');
-  if (map.getSource('radar')) map.removeSource('radar');
-  if (!state.summary || !date || !layer) return;
-  const tiles = `${areaPath('tiles')}/${encodeURIComponent(layer)}/${encodeURIComponent(date)}/{z}/{x}/{y}.png`;
-  map.addSource('radar', { type: 'raster', tiles: [tiles], tileSize: 256 });
+  if (src) map.removeSource('radar');
+  if (!url) return;
+  probeLayer(map === state.map ? 'left' : 'right', layer, date, url);
+  map.addSource('radar', { type: 'raster', tiles: [url], tileSize: 256, minzoom: 6, maxzoom: 16 });
   map.addLayer({ id: 'radar', type: 'raster', source: 'radar', paint: { 'raster-opacity': 1, 'raster-fade-duration': 0 } }, map.getLayer('events-fill') ? 'events-fill' : undefined);
+  if (map === state.map) {
+    $('map-loading').hidden = false;
+    $('map-loading-text').textContent = `${state.dates.length} PASSES · ${titleCase(state.aoi.name).toUpperCase()}`;
+    map.once('idle', () => { $('map-loading').hidden = true; });
+  }
+}
+/** Request one tile inside the AOI; a 404 means this layer has no file for this pass (shown, never borrowed from another date). */
+async function probeLayer(side, layer, date, url) {
+  const aoi = state.aoi, generation = state.generation, bbox = aoi?.bbox;
+  if (!Array.isArray(bbox)) return;
+  const c = state.map.getCenter();
+  const inside = c.lng >= bbox[0] && c.lng <= bbox[2] && c.lat >= bbox[1] && c.lat <= bbox[3];
+  const lon = inside ? c.lng : (bbox[0] + bbox[2]) / 2, lat = inside ? c.lat : (bbox[1] + bbox[3]) / 2;
+  const z = Math.max(6, Math.min(16, Math.round(state.map.getZoom()))), n = 2 ** z, r = lat * Math.PI / 180;
+  const x = Math.floor((lon + 180) / 360 * n), y = Math.floor((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * n);
+  let status;
+  try { status = (await fetch(url.replace('{z}', z).replace('{x}', x).replace('{y}', y))).status; } catch { return; }
+  const current = side === 'left' ? state.layer === layer && (AGGREGATE.has(layer) || state.date === date) : state.comparing && state.compareLayer === layer;
+  if (status !== 404 || generation !== state.generation || !current) return;
+  const name = state.layers[layer]?.title || layer;
+  const actions = layer !== 'hh' && state.layers.hh ? [['Show HH', () => (side === 'left' ? setLayer('hh') : setCompare({ layer: 'hh' })), true]] : [];
+  const next = !AGGREGATE.has(layer) && side === 'left' ? state.dates.find(d => d > date) : null;
+  if (next) actions.push([`Next pass → ${fmtShort(next)}`, () => selectDate(next)]);
+  toast('info', AGGREGATE.has(layer) ? `${name} is not available for this area yet.` : `No ${name} on ${fmtShort(date)}. That pass has no file for this layer yet.`, actions, `${side}|${layer}|${date}`);
 }
 function eventLayers() {
-  const map = state.map;
-  if (map.getSource('events')) { map.getSource('events').setData(state.events); return; }
-  map.addSource('events', { type: 'geojson', data: state.events });
-  const driver = ['coalesce', ['get', 'driver', ['get', 'explanation']], 'uncertain'];
-  const match = ['match', driver, ...Object.entries(COLORS).flat(), COLORS.uncertain];
-  const known = ['in', driver, ['literal', Object.keys(COLORS).filter(k => k !== 'uncertain')]];
-  map.addLayer({ id: 'events-fill', type: 'fill', source: 'events', filter: known, paint: { 'fill-color': match, 'fill-opacity': 0.22 } });
-  map.addLayer({ id: 'events-line', type: 'line', source: 'events', filter: known, paint: { 'line-color': match, 'line-width': 2 } });
-  map.addLayer({ id: 'events-uncertain', type: 'line', source: 'events', filter: ['!', known], paint: { 'line-color': COLORS.uncertain, 'line-width': 2.5, 'line-dasharray': [2,2] } });
+  const map = state.map; if (!state.ready) return;
+  if (map.getSource('events')) { map.getSource('events').setData(state.events); }
+  else {
+    map.addSource('events', { type: 'geojson', data: state.events });
+    const driver = ['coalesce', ['get', 'driver', ['get', 'explanation']], 'uncertain'];
+    const named = Object.keys(DRIVERS).filter(k => k !== 'uncertain');
+    const match = ['match', driver, ...named.flatMap(k => [k, DRIVERS[k]]), DRIVERS.uncertain];
+    const known = ['in', driver, ['literal', named]];
+    map.addLayer({ id: 'events-fill', type: 'fill', source: 'events', filter: known, paint: { 'fill-color': match, 'fill-opacity': 0.14 } });
+    map.addLayer({ id: 'events-line', type: 'line', source: 'events', filter: known, paint: { 'line-color': match, 'line-width': 2 } });
+    map.addLayer({ id: 'events-uncertain', type: 'line', source: 'events', filter: ['!', known], paint: { 'line-color': DRIVERS.uncertain, 'line-width': 1.6, 'line-dasharray': [2.5, 2] } });
+    map.addLayer({ id: 'events-selected', type: 'line', source: 'events', filter: ['==', ['get', '_idx'], -1], paint: { 'line-color': '#88C0D0', 'line-width': 3 } });
+  }
+  toggleEvents(); highlightRegion();
 }
-function refreshMaps() {
-  if (!state.ready) return;
-  $('map-status').textContent = state.summary ? '' : 'This area has not finished processing yet';
-  raster(state.map, $('layer').value, selectedDate());
-  raster(state.compareMap, $('compare-layer').value, $('compare-date').value);
-  eventLayers(); toggleEvents();
-  const label = (layer, date) => `${state.layers[layer]?.title || layer || 'Radar'} · ${date || 'no date'}${['change','moves'].includes(layer) ? ' · aggregate (not per-date)' : ''}`;
-  $('map-label').textContent = label($('layer').value, selectedDate());
-  $('compare-label').textContent = label($('compare-layer').value, $('compare-date').value);
+function highlightRegion() {
+  if (!state.ready || !state.map.getLayer('events-selected')) return;
+  const r = state.regions[state.selected];
+  state.map.setFilter('events-selected', ['==', ['get', '_idx'], r ? r.idx : -1]);
 }
 function toggleEvents() {
+  for (const id of ['events-fill', 'events-line', 'events-uncertain', 'events-selected']) {
+    if (state.ready && state.map.getLayer(id)) state.map.setLayoutProperty(id, 'visibility', state.outlines ? 'visible' : 'none');
+  }
+  for (const id of ['show-events', 'm-outlines', 'rail-outlines']) $(id).setAttribute('aria-pressed', String(state.outlines));
+}
+function setOutlines(on) { state.outlines = on; toggleEvents(); }
+function refreshMaps() {
   if (!state.ready) return;
-  for (const id of ['events-fill','events-line','events-uncertain']) if (state.map.getLayer(id)) state.map.setLayoutProperty(id, 'visibility', $('show-events').checked ? 'visible' : 'none');
+  raster(state.map, state.layer, AGGREGATE.has(state.layer) ? (state.dates[0] || state.date) : state.date);
+  if (state.comparing) raster(state.compareMap, state.compareLayer, AGGREGATE.has(state.compareLayer) ? (state.dates[0] || state.compareDate) : state.compareDate);
 }
-function swipe() {
-  const enabled = $('compare-enabled').checked;
-  const value = $('swipe').value;
-  $('compare-map').hidden = !enabled; $('compare-label').hidden = !enabled; $('swipe-line').hidden = !enabled;
-  $('swipe').disabled = !enabled;
-  $('compare-map').style.clipPath = `inset(0 0 0 ${value}%)`;
-  $('swipe-line').style.left = `${value}%`;
-  if (enabled) state.compareMap?.resize();
-}
-$('swipe').addEventListener('input', swipe);
-$('compare-enabled').addEventListener('change', swipe);
-// The divider itself is draggable, in addition to the keyboard-accessible range input.
-$('swipe-line').addEventListener('pointerdown', event => {
-  event.preventDefault(); $('swipe-line').setPointerCapture(event.pointerId);
-});
-$('swipe-line').addEventListener('pointermove', event => {
-  if (!$('swipe-line').hasPointerCapture(event.pointerId)) return;
-  const rect = $('map-stage').getBoundingClientRect();
-  $('swipe').value = Math.max(0, Math.min(100, (event.clientX - rect.left) / rect.width * 100)); swipe();
-});
-$('show-events').addEventListener('change', toggleEvents);
-$('layer').addEventListener('change', () => { legend(); refreshMaps(); });
-$('compare-layer').addEventListener('change', refreshMaps);
-$('compare-date').addEventListener('change', refreshMaps);
 
-function waterEntries(summary) { return Object.entries(summary?.water_km2 || {}).filter(([d,v]) => validDate(d) && typeof v === 'number' && Number.isFinite(v)).sort(([a],[b]) => a.localeCompare(b)); }
-function peakFinding(summary) {
-  const entries = waterEntries(summary);
-  if (!entries.length) return `${fmt(summary.n_events,0)} candidate change regions`;
-  const peak = entries.reduce((best, item) => item[1] > best[1] ? item : best);
-  return `Peak estimated water: ${fmt(peak[1])} km² on ${peak[0]}`;
+/* ---------------- compare / swipe ---------------- */
+function sideLabel(layer, date) { return `${CODES[layer] || layer} · ${AGGREGATE.has(layer) ? 'WHOLE PERIOD' : fmtDate(date)}`; }
+function setSwipe(value) {
+  state.swipe = Math.max(0, Math.min(100, value));
+  $('map-stage').style.setProperty('--swipe', `${state.swipe}%`);
+  $('compare-map').style.clipPath = `inset(0 0 0 ${state.swipe}%)`;
+  const handle = $('swipe-handle');
+  handle.setAttribute('aria-valuenow', String(Math.round(state.swipe)));
+  handle.setAttribute('aria-valuetext', `${Math.round(state.swipe)} percent, left ${sideLabel(state.layer, state.date)}, right ${sideLabel(state.compareLayer, state.compareDate)}`);
 }
-function dashboard() {
-  const panel = $('dashboard'); panel.replaceChildren(h('h2', {}, 'Area dashboard'));
-  const summary = state.summary;
-  if (!summary) { panel.append(h('p', { class: 'status' }, 'This area has not finished processing yet')); return; }
-  panel.append(h('p', { class: 'badge warn' }, 'Areas and proposed drivers are estimates'));
-  if (summary.reason) panel.append(h('p', { class: 'status' }, summary.reason));
-  const entries = waterEntries(summary), max = Math.max(0,...entries.map(([,v]) => v));
-  panel.append(h('h3', { class: 'sub' }, 'Estimated water area · km²'));
-  if (!entries.length) panel.append(h('p', { class: 'dim' }, 'Water estimates unavailable.'));
-  for (const [date,value] of entries) {
-    const bar = h('span', { class: 'water-bar' }); bar.style.width = `${max ? value/max*100 : 0}%`;
-    panel.append(h('div', { class: `water-row${value === max ? ' peak-water' : ''}` },
-      h('span', { class: 'mono' }, date), h('span', { class: 'water-bar-track' }, bar), h('span', {}, fmt(value))));
+function setCompare({ layer, date } = {}) {
+  if (layer && state.layers[layer] && layerAvailable(layer)) state.compareLayer = layer;
+  if (date && state.dates.includes(date)) state.compareDate = date;
+  renderCompare(); refreshMaps();
+}
+function toggleCompare(on, opts = {}) {
+  if (on && state.dates.length < 2) return;
+  if (on) closeSpot();
+  state.comparing = on; body.classList.toggle('comparing', on);
+  for (const id of ['compare-map', 'swipe', 'compare-card', 'between']) $(id).hidden = !on;
+  $('compare-open').setAttribute('aria-pressed', String(on)); $('m-compare').setAttribute('aria-pressed', String(on));
+  if (on) {
+    if (opts.left) selectDate(opts.left);
+    const i = state.dates.indexOf(state.date);
+    state.compareDate = opts.right && state.dates.includes(opts.right) ? opts.right
+      : state.compareDate && state.compareDate !== state.date && state.dates.includes(state.compareDate) ? state.compareDate
+      : state.dates[i + 1] ?? state.dates[i - 1];
+    state.compareLayer = opts.layer || (layerAvailable('water') && state.layer !== 'water' ? 'water' : state.layer);
+    if (!layerAvailable(state.compareLayer)) state.compareLayer = 'hh';
+    setSwipe(state.swipe); renderCompare(); refreshMaps();
+    requestAnimationFrame(() => state.compareMap?.resize());
+  } else {
+    if (state.compareMap?.getLayer('radar')) state.compareMap.removeLayer('radar');
+    if (state.compareMap?.getSource('radar')) state.compareMap.removeSource('radar');
   }
-  panel.append(h('p', {}, h('strong', {}, `${fmt(summary.n_events,0)} candidate change regions`)));
-  panel.append(h('a', { href: areaPath('events.geojson'), download: `${state.aoi.name}-events.geojson` }, 'Download changed areas (GeoJSON)'));
-  panel.append(h('h3', { class: 'sub' }, 'Dances · temporal pattern estimates'));
-  const moves = Object.entries(summary.moves_pct || {}).filter(([,v]) => Number.isFinite(v) && v > 0);
-  if (moves.length) panel.append(h('ul', { class: 'moves-list' }, moves.map(([key,value]) => h('li', {}, `${fmt(value,1)}% ${key}`))));
-  else panel.append(h('p', { class: 'dim' }, 'Pattern classification unavailable or no classified pixels.'));
-  const changes = summary.changes || [];
+  renderTimeline();
+}
+function renderCompare() {
+  if (!state.comparing) return;
+  const sel = $('compare-layer');
+  sel.replaceChildren(...[...PASS_LAYERS, ...PERIOD_LAYERS].filter(k => state.layers[k]).map(k =>
+    h('option', { value: k, disabled: !layerAvailable(k) }, `${state.layers[k].title || k} · ${layerUnit(k)}`)));
+  sel.value = state.compareLayer;
+  $('compare-legend').replaceChildren(...legendBody(state.compareLayer, true));
+  $('compare-date-text').textContent = AGGREGATE.has(state.compareLayer) ? 'WHOLE PERIOD' : fmtDate(state.compareDate);
+  $('compare-dates').replaceChildren(...state.dates.map(date => h('button', {
+    type: 'button', class: `date-chip${date === state.date ? ' left' : ''}`, 'aria-pressed': String(date === state.compareDate),
+    'aria-label': `Right side ${fmtDate(date)}${date === state.date ? ' (left side date)' : ''}`, onclick: () => setCompare({ date }),
+  }, fmtShort(date))));
+  $('map-label').replaceChildren(h('span', { class: 'c8' }, '◀ L'), sideLabel(state.layer, state.date));
+  $('compare-label').replaceChildren(sideLabel(state.compareLayer, state.compareDate), h('span', { class: 'c9' }, 'R ▶'));
+  // between readout
+  const [a, b] = [state.date, state.compareDate].sort();
+  const days = a && b ? daysBetween(a, b) : 0;
+  const wa = state.summary?.water_km2?.[a], wb = state.summary?.water_km2?.[b];
+  const parts = [h('div', { class: 'col' }, h('span', { class: 'eyebrow' }, 'Between passes'), h('span', { class: 'mono' }, days ? `${fmtShort(a)} → ${fmtShort(b)} · ${days} days` : `${fmtShort(a)} · same pass`))];
+  if (isNum(wa) && isNum(wb)) parts.push(h('div', { class: 'sep' }), h('div', { class: 'col' }, h('span', { class: 'fine', style: 'font-size:12px' }, 'Open water'), h('span', { class: 'mono', style: 'font-size:15px;font-weight:600' }, `${fmt(wa)} → ${fmt(wb)} km²`)), h('span', { class: 'badge b-est' }, 'Estimate'));
+  if (days) parts.push(h('div', { class: 'sep' }), h('span', { class: 'note' }, `Any change happened some time inside this ${days}-day window, not on a single day.`));
+  $('between').replaceChildren(...parts);
+  setSwipe(state.swipe); updateTimelineMarks();
+}
+$('compare-open').addEventListener('click', () => toggleCompare(!state.comparing));
+$('m-compare').addEventListener('click', () => toggleCompare(!state.comparing));
+$('compare-close').addEventListener('click', () => toggleCompare(false));
+$('compare-layer').addEventListener('change', () => setCompare({ layer: $('compare-layer').value }));
+$('compare-swap').addEventListener('click', () => {
+  if (!layerAvailable(state.compareLayer)) return;
+  const [leftLayer, leftDate, rightDate] = [state.layer, state.date, state.compareDate];
+  state.layer = state.compareLayer; state.compareLayer = leftLayer; state.compareDate = leftDate;
+  renderLayerLists(); renderLegend(); renderHud();
+  selectDate(rightDate); renderCompare(); refreshMaps();
+});
+{
+  const handle = $('swipe-handle');
+  handle.addEventListener('pointerdown', e => { e.preventDefault(); handle.setPointerCapture(e.pointerId); });
+  handle.addEventListener('pointermove', e => {
+    if (!handle.hasPointerCapture(e.pointerId)) return;
+    const rect = $('map-stage').getBoundingClientRect();
+    setSwipe((e.clientX - rect.left) / rect.width * 100);
+  });
+  handle.addEventListener('keydown', e => {
+    const deltas = { ArrowLeft: -2, ArrowRight: 2, PageDown: -10, PageUp: 10 };
+    if (e.key in deltas) { e.preventDefault(); setSwipe(state.swipe + deltas[e.key]); }
+    else if (e.key === 'Home') { e.preventDefault(); setSwipe(0); }
+    else if (e.key === 'End') { e.preventDefault(); setSwipe(100); }
+  });
+}
+
+/* ---------------- findings ---------------- */
+function setView(view) {
+  state.view = view;
+  $('findings-view').hidden = view !== 'findings'; $('regions-view').hidden = view !== 'regions'; $('evidence-view').hidden = view !== 'evidence';
+  if (view === 'findings' && body.dataset.sheet === 'regions') setSheet('findings', false);
+  if (view !== 'findings' && body.dataset.sheet !== 'regions') setSheet('regions', false);
+}
+document.querySelectorAll('[data-back]').forEach(el => el.addEventListener('click', () => { state.selected = -1; highlightRegion(); setView('findings'); }));
+function tile(k, v, s, opts = {}) {
+  const el = h(opts.onclick ? 'button' : 'div', { class: `tile${opts.pending ? ' pending' : ''}`, type: opts.onclick ? 'button' : null, onclick: opts.onclick || null },
+    h('div', { class: 'k' }, k), h('div', { class: 'v' }, v), s ? h('div', { class: 's' }, s) : null);
+  return el;
+}
+function monthsRow(first, last) {
+  const row = h('div', { class: 'mono', style: 'position:relative;height:14px;margin-top:2px;margin-left:7.3%;font-size:10px;color:var(--n4)' });
+  const f = dayNum(first), l = dayNum(last); if (!(l > f)) return row;
+  const start = new Date(f * 86400000);
+  for (let d = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + (start.getUTCDate() > 1 ? 1 : 0), 1)); dayNum(d.toISOString().slice(0, 10)) <= l; d.setUTCMonth(d.getUTCMonth() + 1)) {
+    const iso = d.toISOString().slice(0, 10), pct = (dayNum(iso) - f) / (l - f) * 92.7;
+    if (pct > 88) break;
+    const s = h('span', { style: 'position:absolute' }, fmtShort(iso).slice(3)); s.style.left = `${pct}%`; row.append(s);
+  }
+  return row;
+}
+function renderDashboard() {
+  const panel = $('dashboard'), s = state.summary, aoi = state.aoi;
+  $('findings-title').textContent = aoi ? `Findings · ${titleCase(aoi.name)}` : 'Findings';
+  if (!aoi) { panel.replaceChildren(h('p', { class: 'status-line' }, 'No study area selected.')); return; }
+  if (!s) {
+    if (!state.dates.length) {
+      panel.replaceChildren(h('div', { class: 'empty-state' }, h('strong', {}, 'No passes yet'), h('p', {}, 'No radar observations have been ingested for this area. Nothing is measured, so nothing is shown.')));
+      return;
+    }
+    const text = state.summaryStatus === 'loading' ? 'Loading findings…' : state.summaryStatus === 'error' ? 'Findings could not be loaded.' : 'Findings still processing.';
+    const detail = state.summaryStatus === 'error' ? ` ${state.summaryError || ''}` : ' Raw radar images work now. We hide numbers until they’re ready.';
+    panel.replaceChildren(
+      h('div', { class: 'processing' }, h('strong', {}, text), h('span', { class: 'dim' }, detail),
+        state.summaryStatus === 'loading' ? null : h('div', {}, h('button', { type: 'button', class: 'btn', onclick: refreshCatalog }, svgIcon(ICON.refresh, { size: 13 }), 'Re-check'))),
+      h('div', { class: 'tiles' }, tile('Peak open water', '—', '', { pending: true }), tile('Regions', '—', '', { pending: true })),
+      h('div', { class: 'tiles' }, tile('Passes ingested', String(state.dates.length), `${fmtShort(state.dates[0])} → ${fmtShort(state.dates.at(-1))}`)));
+    return;
+  }
+  const nodes = [];
+  if (s.reason) nodes.push(h('p', { class: 'status-line' }, s.reason));
+  const peak = peakWater(s);
+  if (peak) {
+    nodes.push(h('div', {}, h('div', { class: 'peak-label' }, 'Peak open water'),
+      h('div', { class: 'peak' }, h('span', { class: 'num' }, fmt(peak.value, peak.value >= 100 ? 0 : 1)), h('span', { class: 'unit' }, 'km²'), h('span', { class: 'badge b-est', style: 'margin-left:4px' }, 'Estimate')),
+      h('div', { class: 'peak-sub' }, 'on ', h('span', { class: 'mono' }, fmtDate(peak.date)),
+        peak.ratio ? [' · ', h('span', { class: 'mono' }, `${peak.ratio.toFixed(1)}×`), ` the ${fmtShort(peak.first)} level`] : null)));
+    const svg = document.createElementNS(SVGNS, 'svg');
+    svg.setAttribute('id', 'water-chart'); svg.setAttribute('width', '100%'); svg.setAttribute('height', '104'); svg.style.display = 'block'; svg.style.marginTop = '6px';
+    const entries = waterEntries(s);
+    svg.setAttribute('aria-label', `Estimated open water per pass, peaking at ${fmt(peak.value)} square kilometres on ${fmtDate(peak.date)}`);
+    nodes.push(h('div', { class: 'card-in' }, h('div', { class: 'row-between' }, h('span', { class: 'card-title' }, 'Water area per pass'), h('span', { class: 'mono fine' }, 'km² · est.')), svg, monthsRow(entries[0][0], entries.at(-1)[0])));
+    renderWaterChart(svg, entries, { gaps: allGaps(), currentDate: state.date });
+  } else nodes.push(h('p', { class: 'status-line' }, 'Water estimates unavailable for this area.'));
+
+  const gaps = allGaps().filter(([a, b]) => dayNum(b) >= dayNum(state.dates[0] || a) && dayNum(a) <= dayNum(state.dates.at(-1) || b));
+  const longest = gaps.reduce((m, [a, b]) => Math.max(m, daysBetween(a, b)), 0);
+  const unc = state.regions.filter(r => driverOf(r.feature) === 'uncertain').length;
+  const evSub = state.eventsStatus === 'ok' ? (unc ? `${unc} uncertain` : 'none uncertain') : state.eventsStatus === 'loading' ? 'loading outlines' : 'outlines unavailable';
+  nodes.push(h('div', { class: 'tiles' },
+    tile('Candidate change regions', isNum(s.n_events) ? String(s.n_events) : '—', evSub, { onclick: () => setView('regions') }),
+    tile('Passes used', String(state.dates.length), gaps.length ? `${gaps.length} gap${gaps.length > 1 ? 's' : ''} · ${longest} days` : 'no gaps')));
+
+  const stops = state.layers.moves?.stops || [];
+  const colorOf = name => safeColor(stops.find(st => st[2] === name)?.[1] || '#4C566A');
+  const moves = Object.entries(s.moves_pct || {}).filter(([, v]) => isNum(v) && v > 0);
+  const movesBox = h('div', {}, h('div', { class: 'row-between' }, h('span', { class: 'card-title' }, 'Yearly move · share of area'), h('span', { class: 'badge b-est' }, 'Estimate')));
+  if (moves.length) {
+    const bar = h('div', { class: 'stack-bar', role: 'img', 'aria-label': moves.map(([k, v]) => `${k} ${fmt(v)} percent`).join(', ') });
+    for (const [k, v] of moves) { const seg = h('span', {}); seg.style.width = `${v}%`; seg.style.background = colorOf(k); bar.append(seg); }
+    movesBox.append(bar, h('div', { class: 'move-rows' }, moves.map(([k, v]) => h('div', { class: 'move-row' }, moveIcon(k, colorOf(k)), h('span', { class: 'name' }, k), h('span', { class: 'hint' }, MOVE_INFO[k]?.hint || ''), h('span', { class: 'mono' }, `${fmt(v)}%`)))));
+  } else movesBox.append(h('p', { class: 'status-line', style: 'margin-top:8px' }, 'Pattern classification unavailable, or no pixels were classified.'));
+  nodes.push(movesBox);
+
+  const changes = (s.changes || []).filter(c => validDate(c.date_a) && validDate(c.date_b));
   if (changes.length) {
-    const list = h('details', {}, h('summary', {}, 'Brightness-change intervals'));
-    for (const change of changes) list.append(h('p', { class: 'fine-print' }, `${change.date_a} → ${change.date_b}: brighter ${fmt(change.inc_km2)} km²; darker ${fmt(change.dec_km2)} km². These are not confirmed flood areas.`));
-    panel.append(list);
+    const max = Math.max(1e-9, ...changes.flatMap(c => [c.inc_km2, c.dec_km2].filter(isNum)));
+    const bar = (v, color) => { const sp = h('span', {}); sp.style.width = `${isNum(v) ? v / max * 80 : 0}%`; sp.style.background = color; return sp; };
+    nodes.push(h('div', {}, h('div', { class: 'row-between' }, h('span', { class: 'card-title' }, 'Change between passes'), h('span', { class: 'mono fine' }, 'km² · est.')),
+      h('div', { class: 'intervals' }, changes.map(c => h('div', { class: 'interval' },
+        h('span', { class: 'mono', style: 'font-size:11px' }, `${fmtShort(c.date_a)}→${fmtShort(c.date_b)}`),
+        h('div', { class: 'bars' }, h('div', {}, bar(c.inc_km2, '#D08770'), `▲ ${fmt(c.inc_km2)}`), h('div', {}, bar(c.dec_km2, '#5E81AC'), `▼ ${fmt(c.dec_km2)}`))))),
+      h('p', { class: 'fine', style: 'margin-top:8px;font-size:11.5px' }, '▲ got brighter · ▼ got darker. Brightness changes, not confirmed flood areas.')));
   }
+  if (state.eventsStatus === 'ok') nodes.push(h('a', { class: 'btn', href: areaPath('events.geojson'), download: `${aoi.name}-events.geojson` }, svgIcon(ICON.download, { size: 15 }), 'Download regions · GeoJSON'));
+  panel.replaceChildren(...nodes);
 }
-function showEvent(feature) {
-  const props = feature.properties || {};
-  let explanation = props.explanation;
-  // MapLibre serializes object-valued GeoJSON properties when querying rendered features.
-  if (typeof explanation === 'string') { try { explanation = JSON.parse(explanation); } catch { explanation = null; } }
-  explanation = explanation && typeof explanation === 'object' ? explanation : {};
-  const confidence = typeof explanation.confidence === 'number' && Number.isFinite(explanation.confidence) ? Math.max(0,Math.min(1,explanation.confidence)) : null;
-  const fill = h('span', { class: 'confidence-fill' }); fill.style.width = `${(confidence || 0)*100}%`;
-  const detail = $('event-detail');
-  detail.replaceChildren(h('h3', {}, `Proposed driver: ${explanation.driver || 'uncertain'}`),
-    h('p', {}, explanation.mechanism || 'No physical mechanism has been established.'),
-    h('p', { class: 'mono' }, `${props.date_a || '?'} → ${props.date_b || '?'} · ${fmt(props.area_km2)} km²`),
-    h('p', { class: 'mono' }, `Mean ΔHH ${fmt(props.d_hh)} dB · ΔHV ${fmt(props.d_hv)} dB`),
-    h('p', {}, `Heuristic confidence: ${confidence === null ? 'unavailable' : `${fmt(confidence*100,0)}%`} (not a statistical probability)`),
-    h('div', { class: 'confidence-track', role: 'meter', 'aria-label': 'Heuristic confidence', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': (confidence || 0)*100 }, fill),
-    h('ul', {}, (Array.isArray(explanation.because) ? explanation.because : []).map(reason => h('li', {}, reason))),
-    h('div', { class: 'cant-tell' }, h('h3', {}, "What radar can't tell us here"), h('p', {}, explanation.cant_tell || 'The cause of a brightness change cannot be confirmed from radar brightness alone.')));
+function updateWaterMarker() {
+  const svg = $('water-chart');
+  if (svg && state.summary) renderWaterChart(svg, waterEntries(state.summary), { gaps: allGaps(), currentDate: state.date });
 }
-async function loadSpot(lon,lat) {
+function driverChip(driver) {
+  const unc = driver === 'uncertain';
+  const chip = h('span', { class: `driver-chip${unc ? ' unc' : ''}` }, h('span', { class: 'mk' }), unc ? 'Uncertain ?' : driver);
+  if (!unc) { chip.style.borderColor = DRIVERS[driver] || '#D8DEE9'; chip.style.background = `${DRIVERS[driver] || '#D8DEE9'}38`; chip.firstChild.style.background = DRIVERS[driver] || '#D8DEE9'; }
+  else chip.style.borderColor = '#D8DEE9';
+  return chip;
+}
+function renderRegions() {
+  const bodyEl = $('regions-body');
+  $('sheet-regions-tab').textContent = state.regions.length ? `Regions · ${state.regions.length}` : 'Regions';
+  if (state.eventsStatus === 'loading') { bodyEl.replaceChildren(h('p', { class: 'status-line' }, 'Loading change regions…')); return; }
+  if (state.eventsStatus !== 'ok') {
+    bodyEl.replaceChildren(h('div', { class: 'empty-state' }, h('strong', {}, 'Change regions unavailable'),
+      h('p', {}, state.summary ? (state.eventsError || 'This area has no change-region file yet.') : 'Regions appear after this area finishes processing.')));
+    return;
+  }
+  if (!state.regions.length) {
+    const f = state.dates[0], l = state.dates.at(-1);
+    bodyEl.replaceChildren(h('div', { class: 'empty-state' }, svgIcon('M5 6l7-3 7 4-1 10-8 4-6-6z', { size: 40, stroke: '#D8DEE9', width: 1.6, dash: '3 2' }),
+      h('strong', {}, 'No candidate changes found'),
+      h('p', {}, `Between ${fmtShort(f)} and ${fmtShort(l)}, nothing passed our change checks. That is a result, not an error.`),
+      layerAvailable('moves') ? h('button', { type: 'button', class: 'btn', onclick: () => { setLayer('moves'); setView('findings'); } }, 'See yearly move instead') : null));
+    return;
+  }
+  bodyEl.replaceChildren(h('p', { class: 'fine', style: 'font-size:11.5px;line-height:1.5' }, 'Colours identify proposed drivers, not confirmed causes. Dashed means uncertain.'),
+    h('div', { class: 'region-list' }, state.regions.map((r, pos) => {
+      const d = driverOf(r.feature), p = r.feature.properties || {};
+      const mk = h('span', { class: `mk${d === 'uncertain' ? ' unc' : ''}` }); if (d !== 'uncertain') mk.style.background = DRIVERS[d] || '#D8DEE9';
+      return h('button', { type: 'button', class: 'region-item', onclick: () => showRegion(pos, true) }, mk,
+        h('span', { class: 'nm' }, d), h('span', { class: 'mono fine' }, `${r.id} · ${fmt(p.area_km2)} km²`));
+    })));
+}
+function showRegion(pos, fly = false) {
+  const r = state.regions[pos]; if (!r) return;
+  state.selected = pos; highlightRegion();
+  const p = r.feature.properties || {}, e = explanationOf(r.feature), d = driverOf(r.feature), unc = d === 'uncertain';
+  $('ev-index').textContent = `REGION ${r.id} · ${pos + 1} / ${state.regions.length}`;
+  $('ev-prev').disabled = state.regions.length < 2; $('ev-next').disabled = state.regions.length < 2;
+  const conf = isNum(e.confidence) ? Math.max(0, Math.min(1, e.confidence)) : null;
+  const segs = confidenceSegments(conf);
+  const meter = h('div', { class: 'meter', role: 'meter', 'aria-label': 'Heuristic confidence', 'aria-valuemin': 0, 'aria-valuemax': 1, 'aria-valuenow': conf ?? 0,
+    'aria-valuetext': conf == null ? 'unavailable' : `${conf.toFixed(2)}, heuristic, not a probability` }, [0, 1, 2, 3, 4].map(i => h('span', { class: i < (segs || 0) ? 'on' : '' })));
+  const days = validDate(p.date_a) && validDate(p.date_b) ? daysBetween(p.date_a, p.date_b) : null;
+  const dir = p.direction === 'increase' ? 'brighter' : p.direction === 'decrease' ? 'darker' : null;
+  const because = (Array.isArray(e.because) ? e.because : []).filter(x => typeof x === 'string' && x);
+  const cant = Array.isArray(e.cant_tell) ? e.cant_tell : typeof e.cant_tell === 'string' && e.cant_tell ? [e.cant_tell] : [];
+  const fact = (k, v, sub) => h('div', {}, h('div', { class: 'k' }, k), h('div', { class: 'v' }, v), sub);
+  $('event-detail').replaceChildren(
+    h('div', {}, h('div', { class: 'row-gap' }, driverChip(d), h('span', { class: 'mono fine' }, 'PROPOSED DRIVER')),
+      h('h2', { class: 'ev-title' }, unc ? 'No single cause fits these numbers' : (e.mechanism || 'No physical mechanism has been established.')),
+      h('p', { class: 'ev-sub' }, dir ? `This region got ${dir} in HH between the two passes.${unc ? ' The radar change is measured; its cause is uncertain.' : ''}` : 'Direction of change not recorded.')),
+    h('div', { class: 'facts' },
+      fact('Between passes', `${fmtShort(p.date_a)} → ${fmtShort(p.date_b)}`, days != null ? h('div', { class: 's' }, `${days}-DAY WINDOW`) : null),
+      fact('Area', `${fmt(p.area_km2)} km²`, h('div', { style: 'margin-top:4px' }, h('span', { class: 'badge b-est', style: 'height:17px;font-size:9px' }, 'Estimate'))),
+      fact('HH change', signed(p.d_hh), h('div', { class: 's' }, `MEAN${isNum(p.d_hh) ? ` · ${p.d_hh < 0 ? 'DARKER' : 'BRIGHTER'}` : ''}`)),
+      fact('HV change', signed(p.d_hv), h('div', { class: 's' }, `MEAN${isNum(p.d_hv) ? ` · ${p.d_hv < 0 ? 'DARKER' : 'BRIGHTER'}` : ''}`))),
+    h('div', {}, h('div', { class: 'row-between' }, h('span', { style: 'font-size:13px;font-weight:500' }, 'Confidence'), h('span', { class: 'badge b-est' }, 'Heuristic')),
+      h('div', { class: 'row-gap', style: 'margin-top:8px;flex-wrap:nowrap;gap:10px' }, meter, h('span', { class: 'mono', style: 'font-size:12px' }, conf == null ? 'n/a' : conf.toFixed(2))),
+      h('div', { class: 'fine', style: 'font-size:11.5px;margin-top:6px' }, unc || !conf ? 'No rule gave a clear answer, so no confidence is claimed.' : 'A rule-based score from the explainer’s checks. Not a probability.')),
+    h('div', {}, h('div', { style: 'font-size:13px;font-weight:500;margin-bottom:8px' }, 'Because…'),
+      because.length ? h('div', { style: 'display:flex;flex-direction:column;gap:8px' }, because.map(b => h('div', { class: 'li' }, svgIcon(ICON.check, { stroke: '#88C0D0', width: 2.4 }),
+        h('span', {}, b, ' ', h('span', { class: 'mono', style: 'font-size:10px;color:var(--n8)' }, '· MEASURED')))))
+        : h('p', { class: 'status-line' }, 'No measured evidence favours a single cause.')),
+    h('div', { class: 'cant' }, h('div', { class: 'cant-h' }, svgIcon(ICON.warn, { stroke: '#D08770' }), 'What radar can’t tell us'),
+      h('ul', {}, (cant.length ? cant : ['The cause of a brightness change cannot be confirmed from radar brightness alone.']).map(c => h('li', {}, c)))),
+    h('div', { class: 'ev-actions' },
+      h('button', { type: 'button', class: 'btn btn-p', disabled: !(state.dates.includes(p.date_a) && state.dates.includes(p.date_b)),
+        onclick: () => toggleCompare(true, { left: p.date_a, right: p.date_b, layer: 'hh' }) }, svgIcon('M3 4h18v16H3z M12 2v20', { size: 15 }), 'Compare dates'),
+      h('a', { class: 'btn', href: areaPath('events.geojson'), download: `${state.aoi.name}-events.geojson` }, svgIcon(ICON.download, { size: 15 }), 'GeoJSON')));
+  setView('evidence'); openSheet();
+  if (fly && state.ready && isNum(p.cx) && isNum(p.cy)) state.map.easeTo({ center: [p.cx, p.cy], duration: 500 });
+}
+$('ev-prev').addEventListener('click', () => showRegion((state.selected - 1 + state.regions.length) % state.regions.length, true));
+$('ev-next').addEventListener('click', () => showRegion((state.selected + 1) % state.regions.length, true));
+
+/* ---------------- spot chart ---------------- */
+function placeMarker(lng, lat, bad) {
+  if (!state.ready) return;
+  if (!state.marker) {
+    const el = h('div', { class: 'spot-pin', 'aria-hidden': 'true' });
+    el.style.cssText = 'width:20px;height:20px;border-radius:50%;border:2px solid #ECEFF4;box-shadow:0 0 0 2px rgba(36,41,51,.6);display:flex;align-items:center;justify-content:center';
+    el.append(h('span', { style: 'width:5px;height:5px;border-radius:50%;background:#ECEFF4' }));
+    state.marker = new maplibregl.Marker({ element: el }).setLngLat([lng, lat]).addTo(state.map);
+  }
+  state.marker.setLngLat([lng, lat]);
+  const el = state.marker.getElement();
+  el.style.borderColor = bad ? '#D08770' : '#ECEFF4';
+  el.firstChild.style.background = bad ? '#D08770' : '#ECEFF4';
+}
+function closeSpot() { $('spot-panel').hidden = true; state.series = null; state.marker?.remove(); state.marker = null; }
+$('spot-close').addEventListener('click', closeSpot);
+async function loadSpot(lon, lat, feature) {
   const generation = state.generation, request = ++state.pointGeneration, aoi = state.aoi;
-  state.series = null; $('spot-csv').hidden = true; $('series-chart').replaceChildren();
-  $('spot-status').textContent = `Loading ${lon.toFixed(5)}, ${lat.toFixed(5)}…`;
+  placeMarker(lon, lat, false);
+  const inside = feature ? state.regions.find(r => r.idx === Number(feature.properties?._idx)) : null;
+  $('spot-panel').hidden = false; $('spot-csv').hidden = true; $('series-chart').replaceChildren();
+  $('spot-status').textContent = `${lonLat(lon, lat)} · loading…`;
+  if (!matchMedia('(max-width: 760px)').matches) setCollapsed(true);
   try {
-    const series = await getJSON(areaPath(`series?lon=${encodeURIComponent(lon)}&lat=${encodeURIComponent(lat)}`,aoi));
+    const series = await getJSON(areaPath(`series?lon=${encodeURIComponent(lon)}&lat=${encodeURIComponent(lat)}`, aoi));
     if (generation !== state.generation || request !== state.pointGeneration) return;
-    state.series = series; renderChart($('series-chart'),series,{ highlightDate: selectedDate() });
-    $('spot-status').textContent = `${lon.toFixed(5)}, ${lat.toFixed(5)} · HH / HV backscatter (dB)`;
-    $('spot-csv').href = areaPath(`series.csv?lon=${encodeURIComponent(lon)}&lat=${encodeURIComponent(lat)}`,aoi);
+    state.series = series;
+    renderChart($('series-chart'), series, { highlightDate: state.date, gaps: allGaps() });
+    const n = (series.dates || []).length;
+    $('spot-status').textContent = `${lonLat(lon, lat)}${inside ? ` · inside ${inside.id}` : ''} · ${n} pass${n === 1 ? '' : 'es'}`;
+    $('spot-csv').href = areaPath(`series.csv?lon=${encodeURIComponent(lon)}&lat=${encodeURIComponent(lat)}`, aoi);
     $('spot-csv').setAttribute('download', `${aoi.name}-spot.csv`); $('spot-csv').hidden = false;
   } catch (error) {
     if (generation !== state.generation || request !== state.pointGeneration) return;
-    $('spot-status').textContent = error.status === 404 ? "Click was outside this area's data" : `Could not load this location: ${error.message}`;
+    if (error.status === 404) {
+      $('spot-panel').hidden = true; placeMarker(lon, lat, true);
+      toast('warn', 'That spot is outside the radar swath, so there’s no data there. Click inside the area’s data.', [], `outside|${lon}|${lat}`);
+    } else {
+      $('spot-status').textContent = `Could not load this location: ${error.message}`;
+    }
   }
 }
 
+/* ---------------- panels & mobile sheet ---------------- */
+function setCollapsed(on) { body.classList.toggle('panels-collapsed', on); $('rail').hidden = !on; }
+$('collapse-left').addEventListener('click', () => setCollapsed(true));
+document.querySelectorAll('[data-open-left]').forEach(el => el.addEventListener('click', () => setCollapsed(false)));
+$('rail-outlines').addEventListener('click', () => setOutlines(!state.outlines));
+$('show-events').addEventListener('click', () => setOutlines(!state.outlines));
+$('m-outlines').addEventListener('click', () => setOutlines(!state.outlines));
+$('m-recenter').addEventListener('click', fitArea);
+$('m-layer').addEventListener('click', () => { setSheet('layers'); openSheet(); });
+function openSheet(open = true) {
+  body.classList.toggle('sheet-open', open);
+  $('sheet-handle').setAttribute('aria-expanded', String(open)); $('sheet-handle').setAttribute('aria-label', open ? 'Collapse sheet' : 'Expand sheet');
+}
+function setSheet(name, sync = true) {
+  body.dataset.sheet = name;
+  document.querySelectorAll('[data-sheet-tab]').forEach(el => el.setAttribute('aria-selected', String(el.dataset.sheetTab === name)));
+  if (!sync) return;
+  if (name === 'findings') setView('findings');
+  if (name === 'regions' && state.view === 'findings') { setView(state.selected >= 0 ? 'evidence' : 'regions'); renderRegions(); }
+}
+document.querySelectorAll('[data-sheet-tab]').forEach(el => el.addEventListener('click', () => { setSheet(el.dataset.sheetTab); openSheet(); }));
+$('sheet-handle').addEventListener('click', () => openSheet(!body.classList.contains('sheet-open')));
+function renderMobilePeak() {
+  const el = $('m-peak'), peak = peakWater(state.summary);
+  $('m-hint').textContent = state.date ? `${fmtShort(state.date)}${state.regions.length ? ' · TAP AN OUTLINE' : ''}` : '';
+  if (!peak) { el.replaceChildren(); return; }
+  el.replaceChildren(h('div', {}, h('div', { class: 'fine', style: 'font-size:12.5px' }, 'Peak open water'),
+    h('div', { style: 'display:flex;align-items:baseline;gap:6px;margin-top:2px' }, h('span', { class: 'num' }, fmt(peak.value, peak.value >= 100 ? 0 : 1)), h('span', { class: 'unit' }, 'km²'))),
+    h('div', { class: 'side' }, h('span', { class: 'badge b-est' }, 'Estimate'), h('span', { class: 'mono fine', style: 'font-size:11px' }, `on ${fmtDate(peak.date)}`)));
+}
+
+/* ---------------- area loading ---------------- */
+function renderAreaHeader() {
+  const aoi = state.aoi;
+  $('area-name').textContent = aoi ? titleCase(aoi.name) : '—';
+  $('m-area-name').textContent = aoi ? titleCase(aoi.name) : 'Study area';
+  $('track-info').textContent = aoi ? trackLine(aoi) : '';
+  $('area-story').textContent = aoi?.story || '';
+  const badge = $('area-badge');
+  const ready = !!state.summary, none = !state.dates.length;
+  badge.className = `badge ${ready ? 'b-ok' : 'b-proc'}`;
+  badge.replaceChildren(...(ready ? [svgIcon(ICON.check, { size: 10, width: 3 }), 'Ready'] : [none ? 'No passes' : 'Processing']));
+  $('m-area-dot').style.background = ready ? 'var(--n14)' : 'var(--n9)';
+  $('area-badges').replaceChildren(...(state.dates.length ? [h('span', { class: 'badge b-ext' }, `${state.dates.length} passes`),
+    h('span', { class: 'badge b-ext' }, `${fmtShort(state.dates[0])} → ${fmtDate(state.dates.at(-1))}`)] : []));
+}
+function rerenderArea() {
+  renderAreaHeader(); renderLayerLists(); renderLegend(); renderTimeline(); renderDashboard(); renderRegions(); renderHud(); renderMobilePeak();
+  if (state.comparing) renderCompare();
+}
 async function selectArea(name) {
   const aoi = state.aois.find(area => area.name === name); if (!aoi) return;
-  pause(); const generation = ++state.generation; ++state.pointGeneration;
-  state.aoi = aoi; $('aoi').value = name; state.summary = null; state.series = null;
-  state.events = { type: 'FeatureCollection', features: [] };
+  pause(); hideToast(); closeSpot(); if (state.comparing) toggleCompare(false);
+  const generation = ++state.generation; ++state.pointGeneration;
+  state.aoi = aoi; $('aoi').value = name; $('m-aoi').value = name;
+  state.summary = null; state.summaryStatus = 'loading'; state.series = null; state.selected = -1;
+  state.events = { type: 'FeatureCollection', features: [] }; state.regions = []; state.eventsStatus = 'none';
   state.dates = [...new Set((aoi.dates || []).filter(validDate))].sort();
-  $('track-info').textContent = `Track / frame: ${aoi.track || 'not available'}`;
-  $('area-status').textContent = 'Loading area summary…'; $('spot-csv').hidden = true;
-  $('series-chart').replaceChildren(); $('spot-status').textContent = 'Click the map to inspect HH / HV radar returns.';
-  $('event-detail').replaceChildren(h('p', { class: 'dim' }, 'Click a coloured region for evidence and limitations.'));
-  timeline(); dashboard(); selectDate(state.dates[0]); refreshMaps(); fitArea();
+  state.date = state.dates[0] || null;
+  if (DERIVED.has(state.layer)) state.layer = 'hh';
+  setView('findings'); rerenderArea(); refreshMaps(); eventLayers(); fitArea();
   try {
-    const summary = await getJSON(areaPath('summary',aoi));
+    const summary = state.summaryCache.get(name) || await getJSON(areaPath('summary', aoi));
     if (generation !== state.generation) return;
-    state.summary = summary; state.summaryCache.set(name,summary);
-    $('area-status').textContent = summary.reason || 'Processed observations loaded. Areas and explanations are estimates.';
-    timeline(); dashboard(); selectDate(state.dates[0]); refreshMaps(); renderStory();
-    try {
-      const events = await getJSON(areaPath('events',aoi));
-      if (generation !== state.generation) return;
-      state.events = events; if (state.ready) eventLayers();
-    } catch (error) {
-      if (generation === state.generation) $('area-status').textContent += ` Change regions unavailable: ${error.message}`;
-    }
+    state.summary = summary; state.summaryStatus = 'ok'; state.summaryCache.set(name, summary);
   } catch (error) {
     if (generation !== state.generation) return;
-    $('area-status').textContent = error.status === 404 ? 'This area has not finished processing yet' : `Area could not load: ${error.message}`;
-    $('map-status').textContent = $('area-status').textContent;
+    state.summaryStatus = error.status === 404 ? 'missing' : 'error'; state.summaryError = error.message;
   }
+  rerenderArea(); refreshMaps(); renderStory();
+  if (!state.summary) return;
+  state.eventsStatus = 'loading'; renderRegions();
+  try {
+    const events = await getJSON(areaPath('events', aoi));
+    if (generation !== state.generation) return;
+    const feats = Array.isArray(events?.features) ? events.features : [];
+    state.events = { type: 'FeatureCollection', features: feats.map((f, i) => ({ ...f, properties: { ...(f.properties || {}), _idx: i } })) };
+    state.regions = regionList(state.events); state.eventsStatus = 'ok';
+  } catch (error) {
+    if (generation !== state.generation) return;
+    state.eventsStatus = 'error'; state.eventsError = error.status === 404 ? 'This area has no change-region file yet.' : `Change regions unavailable: ${error.message}`;
+  }
+  eventLayers(); renderDashboard(); renderRegions(); renderMobilePeak();
+}
+
+/* ---------------- Story ---------------- */
+async function goDance(name, date) {
+  showTab('dance');
+  if (state.aoi?.name !== name) await selectArea(name);
+  setOutlines(true); setLayer('hh');
+  if (date) selectDate(date);
 }
 function renderStory() {
-  $('story-cards').replaceChildren(...state.aois.map(aoi => {
+  const withData = state.aois.filter(a => (a.dates || []).some(validDate));
+  const later = state.aois.filter(a => !(a.dates || []).some(validDate));
+  $('story-cards').replaceChildren(...withData.map((aoi, i) => {
     const summary = state.summaryCache.get(aoi.name);
-    return h('article', { class: 'glass-panel story-card' }, h('span', { class: 'mono dim' }, aoi.track || ''),
-      h('h2', {}, title(aoi.name)), h('p', {}, aoi.story || 'Explore the available radar observations.'),
-      summary ? h('p', { class: 'story-finding' }, peakFinding(summary)) : h('p', { class: 'dim' }, aoi.has_summary ? 'Finding not loaded yet.' : 'Processing in progress — observations may not be ready.'),
-      h('button', { type: 'button', onclick: () => { showTab('dance'); selectArea(aoi.name); } }, 'Explore in Dance'));
+    const dates = [...new Set(aoi.dates.filter(validDate))].sort();
+    const steps = storySteps(summary), peak = peakWater(summary);
+    const thumbDate = steps.peak || dates.at(-1);
+    const t = Array.isArray(aoi.bbox) && aoi.bbox.length === 4 && aoi.bbox.every(Number.isFinite) ? tilesForBbox(aoi.bbox) : null;
+    const thumb = h('div', { class: 'thumb' });
+    if (t) {
+      // Real HH tiles for this pass, framed on the AOI bbox (tiles outside the data return 204 and stay empty).
+      const svg = document.createElementNS(SVGNS, 'svg');
+      for (const [k, v] of Object.entries({ viewBox: t.view.join(' '), preserveAspectRatio: 'xMidYMid slice', width: '100%', height: '100%', role: 'img',
+        'aria-label': `HH radar of ${titleCase(aoi.name)} on ${fmtDate(thumbDate)}` })) svg.setAttribute(k, String(v));
+      for (const tl of t.tiles) {
+        const img = document.createElementNS(SVGNS, 'image');
+        for (const [k, v] of Object.entries({ x: tl.px, y: tl.py, width: 256.6, height: 256.6, preserveAspectRatio: 'none',
+          href: `${BASE}/${encodeURIComponent(aoi.name)}/tiles/hh/${encodeURIComponent(thumbDate)}/${t.z}/${tl.x}/${tl.y}.png` })) img.setAttribute(k, String(v));
+        svg.append(img);
+      }
+      thumb.append(svg, h('span', { class: 'lbl mono' }, `HH · ${fmtDate(thumbDate)}`));
+    }
+    if (!summary) thumb.append(h('div', { class: 'veil mono' }, 'RAW IMAGES READY · FINDINGS PENDING'));
+    const stepBtns = [['Before', steps.before], ['Peak water', steps.peak], ['After', steps.after]].filter(([, d]) => d)
+      .map(([k, d], n) => h('button', { type: 'button', class: `step${k === 'Peak water' ? ' peak-step' : ''}`, onclick: () => goDance(aoi.name, d) },
+        h('span', { class: 'k' }, `${n + 1} · ${k}`), h('span', { class: 'd' }, fmtShort(d))));
+    const claims = [];
+    if (summary && peak && steps.before) {
+      const after = steps.after ? `, and was ${fmt(summary.water_km2[steps.after])} km² by ${fmtShort(steps.after)}` : '';
+      claims.push(h('div', { class: 'claim c-meas' }, h('span', { class: 'tag c8' }, '● MEASURED'),
+        h('span', {}, `Estimated open water went from ${fmt(summary.water_km2[steps.before])} km² on ${fmtShort(steps.before)} to ${fmt(peak.value)} km² on ${fmtShort(peak.date)}${after}.`)));
+    }
+    if (summary && isNum(summary.n_events)) claims.push(h('div', { class: 'claim c-meas' }, h('span', { class: 'tag c8' }, '● MEASURED'),
+      h('span', {}, `${summary.n_events} candidate change region${summary.n_events === 1 ? '' : 's'} passed the brightness-change checks.`)));
+    if (!summary) claims.push(h('div', { class: 'claim c-meas', style: 'opacity:.7' }, h('span', { class: 'tag c8' }, '● MEASURED'), h('span', { class: 'dim' }, 'Pending. Nothing measured is shown yet.')));
+    if (aoi.story) claims.push(h('div', { class: 'claim c-ext' }, h('span', { class: 'tag' }, '↗ CONTEXT'), h('span', {}, aoi.story)));
+    const openDate = steps.peak || dates[0];
+    return h('section', { class: 'chapter', 'aria-labelledby': `ch-${aoi.name}` },
+      h('div', { class: 'rule-head' }, h('span', { class: 'num' }, String(i + 1).padStart(2, '0')), h('i'), h('span', { class: `badge ${summary ? 'b-ok' : 'b-proc'}` }, summary ? 'Ready' : 'Processing')),
+      h('article', {},
+        h('div', { class: 'ch-media' }, thumb, stepBtns.length ? [h('div', { class: 'eyebrow', style: 'margin-top:6px' }, 'Guided · tap a step to set the map'), h('div', { class: 'steps' }, stepBtns)] : null),
+        h('div', { class: 'ch-text' },
+          h('div', {}, h('div', { class: 'mono ch-meta' }, `${titleCase(aoi.name)} · ${trackLine(aoi).replace(' · 12-DAY', '')} · ${fmtShort(dates[0])} → ${fmtDate(dates.at(-1))}`),
+            h('h3', { id: `ch-${aoi.name}`, class: 'ch-title' }, titleCase(aoi.name)),
+            h('p', { class: 'ch-lede' }, `${dates.length} NISAR L-band pass${dates.length === 1 ? '' : 'es'} over this area, from ${fmtDate(dates[0])} to ${fmtDate(dates.at(-1))}.`)),
+          peak ? h('div', { class: 'ch-peak' }, h('div', {}, h('div', { class: 'peak-label' }, 'Peak open water'),
+            h('div', { class: 'peak' }, h('span', { class: 'num' }, fmt(peak.value, peak.value >= 100 ? 0 : 1)), h('span', { class: 'unit' }, 'km²'))),
+            h('div', { style: 'display:flex;flex-direction:column;align-items:flex-start;gap:6px' }, h('span', { class: 'badge b-est' }, 'Estimate'),
+              h('span', { class: 'mono fine', style: 'font-size:12px' }, `ON ${fmtDate(peak.date)}${peak.ratio ? ` · ${peak.ratio.toFixed(1)}× ${fmtShort(peak.first)}` : ''}`)))
+            : !summary ? h('div', { class: 'ch-pending' }, h('div', {}, h('strong', {}, 'Findings are still processing'), h('p', {}, 'We show no numbers until they are ready. You can already scrub the raw radar images.'))) : null,
+          h('div', { class: 'claims' }, claims),
+          h('div', { class: 'ch-cta' }, h('button', { type: 'button', class: 'btn btn-p lg', onclick: () => goDance(aoi.name, openDate) }, 'Explore in Dance'),
+            h('span', { class: 'mono fine', style: 'font-size:11px' }, `OPENS AT ${fmtShort(openDate)} · HH · OUTLINES ON`)))));
   }));
+  $('story-later').hidden = !later.length;
+  $('later-cards').replaceChildren(...later.map((aoi, i) => h('div', { class: 'later-card' },
+    h('div', { class: 'mono fine', style: 'font-size:11px' }, `${String(withData.length + i + 1).padStart(2, '0')} · ${aoi.track || ''}`),
+    h('div', { class: 't' }, titleCase(aoi.name)), h('p', {}, aoi.story || 'No passes ingested yet.'))));
 }
+
+/* ---------------- catalogue ---------------- */
 async function loadCatalog() {
-  $('app-status').textContent = 'Loading area catalogue…';
+  linkStatus('busy', 'LOADING…');
   try {
     const aois = await getJSON(`${BASE}/aois`);
-    state.aois = aois;
-    $('aoi').replaceChildren(...aois.map(aoi => h('option', { value: aoi.name }, `${title(aoi.name)}${aoi.has_summary ? '' : ' · processing'}`)));
+    state.aois = Array.isArray(aois) ? aois : [];
+    netError(null); linkStatus('ok', 'DATA LINK OK');
+    const options = () => state.aois.map(aoi => h('option', { value: aoi.name }, `${titleCase(aoi.name)}${aoi.has_summary ? '' : (aoi.dates || []).length ? ' · processing' : ' · no passes'}`));
+    $('aoi').replaceChildren(...options()); $('m-aoi').replaceChildren(...options());
     renderStory();
-    $('app-status').textContent = `${aois.length} study area${aois.length === 1 ? '' : 's'} · NASA / ISRO radar`;
-    const chosen = aois.find(aoi => aoi.name === state.aoi?.name) || aois.find(aoi => aoi.has_summary) || aois[0];
+    const chosen = state.aois.find(aoi => aoi.name === state.aoi?.name) || state.aois.find(aoi => aoi.has_summary) || state.aois.find(aoi => (aoi.dates || []).length) || state.aois[0];
     if (chosen) await selectArea(chosen.name);
-    else { $('area-status').textContent = 'No study areas configured yet.'; $('map-status').textContent = 'No study areas configured yet.'; }
-    await Promise.all(aois.filter(aoi => aoi.has_summary && !state.summaryCache.has(aoi.name)).map(async aoi => {
-      try { state.summaryCache.set(aoi.name,await getJSON(areaPath('summary',aoi))); } catch { /* A background build may not have published the summary yet. */ }
+    else { state.aoi = null; rerenderArea(); }
+    await Promise.all(state.aois.filter(aoi => aoi.has_summary && !state.summaryCache.has(aoi.name)).map(async aoi => {
+      try { state.summaryCache.set(aoi.name, await getJSON(areaPath('summary', aoi))); } catch { /* summary may not be published yet */ }
     }));
     renderStory();
-  } catch (error) { $('app-status').textContent = `Catalogue unavailable: ${error.message}`; }
+  } catch (error) {
+    netError(`${error.message}. Nothing is cached, so no data is shown.`);
+    $('dashboard').replaceChildren(h('p', { class: 'status-line' }, 'Study areas unavailable until the data server responds.'));
+  }
 }
+async function refreshCatalog() { state.summaryCache.clear(); $('refresh').disabled = true; try { await loadCatalog(); } finally { $('refresh').disabled = false; } }
+$('refresh').addEventListener('click', refreshCatalog);
+$('net-retry').addEventListener('click', start);
 $('aoi').addEventListener('change', () => selectArea($('aoi').value));
-$('refresh').addEventListener('click', async () => {
-  $('refresh').disabled = true;
-  try { state.summaryCache.clear(); await loadCatalog(); } finally { $('refresh').disabled = false; }
+$('m-aoi').addEventListener('change', () => selectArea($('m-aoi').value));
+
+/* ---------------- keyboard ---------------- */
+document.addEventListener('keydown', event => {
+  if (body.dataset.screenActive !== 'dance' || event.ctrlKey || event.metaKey || event.altKey) return;
+  const t = event.target;
+  if (t.closest?.('input, select, textarea, [contenteditable], [role="slider"], [role="tab"]')) return;
+  if (event.key === 'Escape') {
+    if (!$('help-pop').hidden) { $('help-pop').hidden = true; $('help').setAttribute('aria-expanded', 'false'); }
+    else if (!$('spot-panel').hidden) closeSpot();
+    else if (state.view !== 'findings') { state.selected = -1; highlightRegion(); setView('findings'); }
+    else if (state.comparing) toggleCompare(false);
+    return;
+  }
+  if (t.closest?.('button, a') && (event.key === ' ' || event.key === 'Enter')) return;
+  if (event.key === ' ') { event.preventDefault(); play(); }
+  else if (event.key === 'ArrowLeft') { event.preventDefault(); pause(); step(-1); }
+  else if (event.key === 'ArrowRight') { event.preventDefault(); pause(); step(1); }
+  else if (event.key === 'c' || event.key === 'C') toggleCompare(!state.comparing);
 });
-for (const [driver,color] of Object.entries(COLORS)) {
-  const swatch = h('span', { class: `swatch${driver === 'uncertain' ? ' uncertain-swatch' : ''}` });
-  if (driver !== 'uncertain') swatch.style.backgroundColor = color;
-  $('driver-legend').append(h('span', { class: 'driver-item' }, swatch,driver));
-}
+
+/* ---------------- start ---------------- */
 async function start() {
-  const maps = initMaps().catch(error => { $('map-status').textContent = error.message; });
+  if (SAMPLE) {
+    $('sample-badge').hidden = false; $('sample-banner').hidden = false; $('sample-mark').hidden = false; body.classList.add('with-banner');
+    setTimeout(() => { $('sample-banner').hidden = true; body.classList.toggle('with-banner', !$('net-banner').hidden); }, 8000);
+  }
+  const maps = state.map ? Promise.resolve() : initMaps().catch(error => toast('warn', error.message));
   try {
     state.layers = await getJSON(`${BASE}/layers`);
-    layerOptions($('layer')); layerOptions($('compare-layer'));
-    $('layer').value = state.layers.hh ? 'hh' : $('layer').value;
-    $('compare-layer').value = $('layer').value; legend();
-  } catch (error) { $('area-status').textContent = `Layer catalogue unavailable: ${error.message}`; }
-  try { state.modeGaps = (await getJSON(`${BASE}/mode`)).gaps || []; timeline(); }
-  catch (error) { $('gap-notes').append(h('li', {}, `Mission gap information unavailable: ${error.message}`)); }
-  await loadCatalog(); await maps; swipe();
+  } catch (error) { netError(`Layer catalogue unavailable: ${error.message}.`); return; }
+  try { state.modeGaps = (await getJSON(`${BASE}/mode`)).gaps || []; } catch { state.modeGaps = []; }
+  renderLayerLists(); renderLegend();
+  await loadCatalog(); await maps; setSwipe(50);
 }
-start().catch(error => { $('app-status').textContent = `Application could not start: ${error.message}`; });
+start().catch(error => netError(`Application could not start: ${error.message}`));
 window.addEventListener('pagehide', pause);

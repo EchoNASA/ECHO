@@ -77,3 +77,83 @@ test('SVG plots real elapsed time, breaks nulls and highlights exact dates', asy
   renderChart(svg, { dates: [], hh: [], hv: [] });
   assert.ok(descendants(svg).some(n => String(n.textContent).includes('No observations')));
 });
+
+// ---- Nord redesign helpers (lane UI) ----
+async function helpers() { global.document = documentStub; return import('./common.js'); }
+
+test('date formatting uses real UTC acquisition dates', async () => {
+  const { fmtDate, fmtShort, validDate, daysBetween } = await helpers();
+  assert.equal(fmtDate('2026-09-28'), '28 SEP 2026');
+  assert.equal(fmtShort('2026-09-04'), '04 SEP');
+  assert.equal(validDate('2026-13-40'), false);
+  assert.equal(validDate('2026-09-28'), true);
+  assert.equal(daysBetween('2026-09-16', '2026-09-28'), 12);
+});
+
+test('timeline gaps merge mission gaps with long revisit gaps, deduplicated', async () => {
+  const { timelineGaps } = await helpers();
+  const dates = ['2026-07-30', '2026-08-23', '2026-09-04'];
+  const gaps = timelineGaps(dates, [['2026-08-01', '2026-08-20', 'Not acquiring'], ['2026-08-01', '2026-08-20', 'Not acquiring'], ['bad']]);
+  assert.deepEqual(gaps, [['2026-08-01', '2026-08-20', 'Not acquiring']]); // revisit gap already explained
+  // a mission gap that only partly overlaps a long revisit interval still explains it (no double hatch)
+  assert.equal(timelineGaps(['2026-07-26', '2026-08-19'], [['2026-08-01', '2026-08-20', 'Not acquiring']]).length, 1);
+  const unexplained = timelineGaps(dates, []);
+  assert.equal(unexplained.length, 1);
+  assert.deepEqual(unexplained[0].slice(0, 2), ['2026-07-30', '2026-08-23']);
+});
+
+test('peak water and story steps come only from real summary values', async () => {
+  const { peakWater, storySteps } = await helpers();
+  const summary = { water_km2: { '2026-06-12': 40, '2026-09-16': 70, '2026-09-28': 142, '2026-10-22': 71, 'junk': 9, '2026-11-03': null } };
+  const peak = peakWater(summary);
+  assert.equal(peak.date, '2026-09-28'); assert.equal(peak.value, 142);
+  assert.ok(Math.abs(peak.ratio - 3.55) < 1e-9);
+  assert.deepEqual(storySteps(summary), { before: '2026-09-16', peak: '2026-09-28', after: '2026-10-22' });
+  assert.equal(peakWater({ water_km2: {} }), null);
+  assert.equal(peakWater(null), null);
+  assert.deepEqual(storySteps({ water_km2: { '2026-06-12': 5 } }), { before: null, peak: '2026-06-12', after: null });
+});
+
+test('regions are ordered by area with stable ids; uncertain stays uncertain', async () => {
+  const { regionList, driverOf } = await helpers();
+  const fc = { features: [
+    { properties: { area_km2: 2, explanation: { driver: 'harvest' } } },
+    { properties: { area_km2: 96.4, explanation: JSON.stringify({ driver: 'flooding' }) } },
+    { properties: { area_km2: 'x', explanation: null } },
+  ] };
+  const regions = regionList(fc);
+  assert.deepEqual(regions.map(r => r.id), ['R-01', 'R-02', 'R-03']);
+  assert.equal(driverOf(regions[0].feature), 'flooding');
+  assert.equal(driverOf(regions[2].feature), 'uncertain');
+  assert.deepEqual(regionList(null), []);
+});
+
+test('heuristic confidence maps 0..1 to five segments and clamps', async () => {
+  const { confidenceSegments } = await helpers();
+  assert.equal(confidenceSegments(0.8), 4);
+  assert.equal(confidenceSegments(0), 0);
+  assert.equal(confidenceSegments(7), 5);
+  assert.equal(confidenceSegments('0.9'), null);
+});
+
+test('scale bar picks a round distance no wider than the max', async () => {
+  const { niceScale } = await helpers();
+  const s = niceScale(100, 96); // 100 m/px -> 9.6 km max
+  assert.equal(s.label, '5 km'); assert.equal(s.px, 50);
+  assert.equal(niceScale(1, 96).label, '50 m');
+});
+
+test('story thumbnail mosaic covers the whole AOI inside the served zoom range', async () => {
+  const { tilesForBbox } = await helpers();
+  const bbox = [83.80, 26.85, 84.60, 27.60];
+  const m = tilesForBbox(bbox);
+  assert.ok(m.z >= 6 && m.z <= 16);
+  assert.ok(m.tiles.length >= 1 && m.tiles.length <= 16);
+  const [vx, vy, vw, vh] = m.view;
+  assert.ok(vw > 0 && vh > 0 && vw <= 1024);
+  // every corner of the view lies on some tile
+  for (const [px, py] of [[vx, vy], [vx + vw - 1, vy + vh - 1]]) {
+    assert.ok(m.tiles.some(t => px >= t.px && px < t.px + 256 && py >= t.py && py < t.py + 256));
+  }
+  assert.equal(m.tiles[0].x, Math.floor((83.80 + 180) / 360 * 2 ** m.z));
+});
