@@ -105,12 +105,49 @@ Branch: `work/nepal-data-backend`. Own processing and backend tests; do not edit
   harvest 69, biomass loss 53, crop growth 31) — the UI laptop now exercises the full real explainer, not a
   pre-WorldCover stub. Re-zipped at `/tmp/nisar_sample_bundle.zip`.
 
+## Task 5 — nepal_rasuwa full build; extended Gandak cohort to 6 dates; 4-machine parallel fetch
+- Fixed a manifest bug for nepal_rasuwa the same class as Task 1's Gandak finding, but on a different axis:
+  the old manifest (28 dates, ~199 GB) picked the eXperimental-tier (X-prefix CRID) granule over the
+  Production-tier (P-prefix) one wherever both existed, verified against a live ASF catalog query. Every
+  rasuwa date uses the same mode/frame (no Gandak-style resolution split), so the only real compatibility
+  axis here is maturity. Rebuilt the manifest to the 10 dates (Jun 20-Oct 18) that share one production CRID
+  (P05023) -- ~71 GB, not ~199 GB, and these 10 actually are mutually compatible (confirmed post-download:
+  identical grid/CRS/shape on all 10 real files). 17 earlier dates are experimental-only; Oct 30 uses the
+  newer P05036 baseline and was left out of this manifest, same caution as Gandak's Nov 03.
+- Separately fixed `build.py`'s cohort-compatibility check to key on the manifest's grid-determining
+  "config" number (parsed from each granule ID) instead of the polarization mode label -- a dual-pol and
+  quad-pol product sharing the same config share the same grid in practice (confirmed on real Aug 23 data).
+  This let 2026-09-16 (QPDH_A, same config as the DHDH_M dates) rejoin Gandak's compatible cohort, which had
+  been excluded with no documented reason since the AOI config was first written. Gandak's usable cohort
+  grows from 4 to **6 dates** (Jul 06, Aug 23, Sep 04, Sep 16, Sep 28, Oct 10) -- meeting Dance Card's
+  6-observation minimum for the first time.
+- Downloaded nepal_rasuwa's 10 dates (~71 GB raw, ~1.3 GB retained after extract-delete) and Gandak's Sep 16
+  (~7.9 GB raw) in parallel across 3 machines (`hpc`, `shaunhpc`, a teammate's `nivedhpc`), rebalancing the
+  per-machine date assignment twice as hosts finished early, then pulled every resulting stack file back to
+  this laptop with byte-size verification against the remote source (caught and fixed a real truncation bug
+  where an earlier batched transfer silently cut 8 of 10 files short -- always verify size after a remote
+  copy, never trust "file exists locally" alone). A 4th machine (`niranjanhpc`) was set up and
+  auth-verified but never used (no remaining work once the others were rebalanced). All 4 HPC working
+  directories were wiped after confirming the pulled-back files matched remote sizes exactly.
+- Ran the real build on both AOIs from this laptop:
+  - **nepal_rasuwa** (first real build, all 10 dates, 47.5 s): `moves_pct` populated for the first time
+    anywhere in this project (10 >= the 6-observation minimum) -- 51.2% steady, 0.5% pulse, 2.6% step,
+    0.1% cycle, 45.5% irregular. The largest single-pair decrease in the whole series is Sep 24 -> Oct 06
+    (33.0 km^2), about a month after the real Aug 26 avalanche -- consistent with ongoing debris
+    change, but NOT verified against the actual event geometry/location yet, so this is a pattern worth a
+    closer look, not a confirmed attribution. The Jul 26 -> Aug 19 pair also shows an unusually large
+    increase (13.2 km^2 vs ~5-7 km^2 baseline) just before the event.
+  - **nepal_gandak** (rebuilt, 6 dates, 32.1 s): `reason` is now `None` -- no missing-WorldCover note (already
+    fetched) and no insufficient-observations note (6 dates clears the minimum). `moves_pct`: 30.8% steady,
+    6.3% step, 62.9% irregular. Water trend across the extended cohort still peaks at Sep 28 (174.3 km^2,
+    unchanged from the 4-date build) and now also shows a dip at Sep 16 (119.7 km^2) just before the peak.
+- 63/63 nisar tests pass. Total retained disk for both AOIs: 5.0 GB.
+
 ## Next task
-None of D1-D5 remain open. A natural follow-up (not requested yet) would be computing per-date water masks
-across all 10 downloaded dates even though only 4 are compatible for Dance Card/change-detection, since
-water extent alone doesn't require cross-date grid alignment the way dB-change and temporal classification
-do — but that would need build() to support mixed-grid single-date products, which it currently doesn't and
-wasn't asked to.
+Neither AOI has anything blocking left from the original D1-D5 list. Two real, undone follow-ups if wanted:
+(1) check whether the Rasuwa change events noted above actually sit along the Bhote Koshi valley path before
+calling them avalanche-related; (2) build a Rasuwa integration sample bundle for the UI laptop the same way
+`make_sample_bundle.py` already does for Gandak (not done -- only Gandak has one so far).
 
 ## AI usage
 | Session | Tool | Work | Review |
@@ -118,3 +155,4 @@ wasn't asked to.
 | 2026-11-13 | pi/GPT | inventory; classifier regression tests, performance/nodata fix; real-cube timing | Human review pending; integrator should copy to private AI log |
 | 2026-11-13 | Claude | build() cohort/grid/cache-key protections (TDD against pi's failing tests); real 4-date Gandak build run and sanity-checked | Human review pending; integrator should copy to private AI log |
 | 2026-11-13 | Claude | events.geojson size fix; WorldCover fetcher (context.py) with parallel downloader; UI integration sample bundle, smoke-tested end to end | Human review pending; integrator should copy to private AI log |
+| 2026-11-14 | Claude | rasuwa manifest fix; grid-config-based cohort check; 4-machine parallel HPC fetch with rebalancing; real builds for both AOIs | Human review pending; integrator should copy to private AI log |
