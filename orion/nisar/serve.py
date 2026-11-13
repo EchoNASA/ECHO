@@ -1,3 +1,4 @@
+# Generated with AI assistance (Codex) — reviewed by Person B
 """Lightweight production ASGI entry point for NISAR serving.
 
 Loads the validated dataset bundle specified by environment variables,

@@ -1,3 +1,4 @@
+# Generated with AI assistance (Codex) — reviewed by Person B
 """Transport-neutral domain protocols, data transfer objects, and exceptions
 for NISAR dataset providers.
 

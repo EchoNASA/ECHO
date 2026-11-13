@@ -1,18 +1,26 @@
 # Generated with AI assistance (Claude) — reviewed by lane E (orchestrator)
-"""Orchestrate one AOI's full date series -> water masks, dB change between consecutive dates, change polygons
-with a driver explanation, the Dance Card (moves), and a summary — for any AOI/track, any number of dates.
+"""Orchestrate one AOI's date series -> water masks, dB change, change polygons with a driver explanation,
+the Dance Card (moves), and a summary — for any AOI/track, any number of dates.
 
-Reruns reuse existing output when the stack files haven't changed since the last successful build.
+Real NISAR catalogues mix incompatible products across time (different pixel spacing, acquisition mode,
+processing maturity/CRID) — stacking those as if they were one series would silently misalign geography.
+build() therefore requires every date it stacks to share one grid (crs/transform/shape) and, when a manifest
+is available, one catalogue mode; callers pick a compatible cohort explicitly via `selected_dates=`.
+
+Reruns reuse the cached summary only while a cache key (input identity + relevant config) is unchanged.
 """
+import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 import rasterio
+from pyproj import Transformer
 
 from orion.nisar.change import change_class, db_change, events as change_events
-from orion.nisar.config import CHANGE_DB, aoi as get_aoi, data_root as default_data_root
+from orion.nisar.config import CHANGE_DB, MIN_OBS_MOVE, MISSION_GAPS, aoi as get_aoi, data_root as default_data_root
+from orion.nisar.config import manifest as get_manifest
 from orion.nisar.explain import Evidence, explain
 from orion.nisar.moves import MOVES, classify
 from orion.nisar.water import water_mask, water_threshold
@@ -45,28 +53,87 @@ def _find_stack(stack_dir, track):
     return out
 
 
-def build(aoi_name, data_root=None):
+def _check_aligned_grids(dated_paths):
+    """Read metadata only (no pixel data) and raise before any output is written if any date's grid
+    (transform/crs/shape) doesn't match the first date's — stacking those would silently misalign geography."""
+    ref_date, ref_profile = None, None
+    for d, p in dated_paths:
+        with rasterio.open(p) as r:
+            profile = (r.transform, r.crs, r.height, r.width)
+        if ref_profile is None:
+            ref_date, ref_profile = d, profile
+        elif profile != ref_profile:
+            raise ValueError(f"misaligned grid: {d} (transform/crs/shape={profile}) does not match "
+                              f"{ref_date} ({ref_profile}); pass selected_dates to build a compatible cohort")
+
+
+def _check_compatible_modes(aoi_name, dates):
+    """Raise if the manifest records more than one catalogue grid 'config' among the dates being stacked.
+    This keys on the frame-config number (e.g. "2005" vs "4005" in the granule ID), which is what actually
+    determines pixel spacing/grid origin -- confirmed empirically (see docs/lanes/DATA.md) that a dual-pol
+    (DHDH) and quad-pol (QPDH) product sharing the same config number share the same grid too, so mixing
+    those is fine; mixing config numbers is not, regardless of polarization label. Falls back to the older
+    'mode' field for any manifest written before this field existed, so older fixtures still work."""
+    man = get_manifest(aoi_name)
+    configs = {d: man["dates"][d].get("config", man["dates"][d].get("mode"))
+               for d in dates if d in man["dates"] and ("config" in man["dates"][d] or "mode" in man["dates"][d])}
+    distinct = sorted(set(configs.values()))
+    if len(distinct) > 1:
+        raise ValueError(f"incompatible cohort: dates {sorted(configs)} use different catalogue configs "
+                          f"{distinct}; pass selected_dates to pick one compatible config")
+
+
+def _cache_key(dated_paths, selected_dates, omitted_dates, exclude_dates):
+    """Identity of everything that can change the output: input file contents (mtime+size) and the processing
+    config/code (CHANGE_DB plus every .py file's mtime in this package, so a code edit also invalidates a
+    stale cached summary, not just a changed input file)."""
+    h = hashlib.sha256()
+    for d, p in dated_paths:
+        st = p.stat()
+        h.update(f"{d}:{p.name}:{st.st_mtime_ns}:{st.st_size}".encode())
+    h.update(json.dumps({"selected_dates": selected_dates, "omitted_dates": omitted_dates,
+                          "exclude_dates": exclude_dates, "CHANGE_DB": CHANGE_DB}, sort_keys=True).encode())
+    for py in sorted(Path(__file__).parent.glob("*.py")):
+        h.update(f"{py.name}:{py.stat().st_mtime_ns}".encode())
+    return h.hexdigest()
+
+
+def build(aoi_name, data_root=None, selected_dates=None):
     root = Path(data_root) if data_root is not None else default_data_root()
     cfg = get_aoi(aoi_name)
     stack_dir = root / aoi_name / "stack"
     out_dir = root / aoi_name / "products"
+    exclude_dates = cfg.get("exclude_dates", [])
 
     dated_paths = _find_stack(stack_dir, cfg["track"])
-    dated_paths = [(d, p) for d, p in dated_paths if d not in cfg["exclude_dates"]]
+    dated_paths = [(d, p) for d, p in dated_paths if d not in exclude_dates]
     if not dated_paths:
         return BuildResult(out_dir, f"no stack COGs found under {stack_dir} for track {cfg['track']}")
 
-    marker = out_dir / ".done"
-    newest_input = max(p.stat().st_mtime for _, p in dated_paths)
-    if marker.exists() and marker.stat().st_mtime >= newest_input:
-        summary = json.loads((out_dir / "summary.json").read_text())
-        return BuildResult(out_dir, None, summary)
+    available_dates = [d for d, _ in dated_paths]
+    omitted_dates = []
+    if selected_dates is not None:
+        missing = [d for d in selected_dates if d not in available_dates]
+        if missing:
+            raise ValueError(f"selected_dates {missing} not available for {aoi_name}; "
+                              f"available: {available_dates}")
+        dated_paths = [(d, p) for d, p in dated_paths if d in selected_dates]
+        omitted_dates = [d for d in available_dates if d not in selected_dates]
+
+    dates = [d for d, _ in dated_paths]
+    cache_key = _cache_key(dated_paths, selected_dates, omitted_dates, exclude_dates)
+    summary_path = out_dir / "summary.json"
+    if summary_path.exists():
+        cached = json.loads(summary_path.read_text())
+        if cached.get("provenance", {}).get("cache_key") == cache_key:
+            return BuildResult(out_dir, cached.get("reason"), cached)
+
+    _check_aligned_grids(dated_paths)
+    _check_compatible_modes(aoi_name, dates)
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    dates = [d for d, _ in dated_paths]
 
-    # Load every date's hh/hv into one (T,H,W) cube, cropped to the smallest common shape (consecutive dates on
-    # the same track/frame should already match; this guards a stray mismatched file rather than crashing).
+    # Load every date's hh/hv into one (T,H,W) cube; grids are already verified aligned above.
     arrays = []
     transform = crs = None
     for _, p in dated_paths:
@@ -74,10 +141,8 @@ def build(aoi_name, data_root=None):
             arrays.append((r.read(1), r.read(2)))
             if transform is None:
                 transform, crs = r.transform, r.crs
-    min_h = min(a[0].shape[0] for a in arrays)
-    min_w = min(a[0].shape[1] for a in arrays)
-    hh = np.stack([a[0][:min_h, :min_w] for a in arrays])
-    hv = np.stack([a[1][:min_h, :min_w] for a in arrays])
+    hh = np.stack([a[0] for a in arrays])
+    hv = np.stack([a[1] for a in arrays])
 
     px_km2 = abs(transform.a) * abs(transform.e) / 1e6
     reason_parts = []
@@ -101,6 +166,22 @@ def build(aoi_name, data_root=None):
             worldcover = r.read(1)
     else:
         reason_parts.append("no WorldCover layer: event explanations skip land-cover-dependent rules")
+    to_grid = Transformer.from_crs("EPSG:4326", crs, always_xy=True) if worldcover is not None else None
+    inv_transform = ~transform
+
+    def _worldcover_at(lon, lat):
+        """Look up the WorldCover class at an event's lon/lat centroid, on the same grid as hh/hv (reprojected
+        there by context.fetch_worldcover) — None if there's no layer, the point falls outside it, or the
+        pixel is nodata (class 0, not a real ESA WorldCover code)."""
+        if worldcover is None:
+            return None
+        x, y = to_grid.transform(lon, lat)
+        col, row = inv_transform * (x, y)
+        row, col = int(row), int(col)
+        if not (0 <= row < worldcover.shape[0] and 0 <= col < worldcover.shape[1]):
+            return None
+        val = int(worldcover[row, col])
+        return val or None
 
     for i in range(len(dates) - 1):
         d_hh = db_change(hh[i], hh[i + 1])
@@ -109,7 +190,8 @@ def build(aoi_name, data_root=None):
         feats = change_events(cls, d_hh, d_hv, transform, epsg)
         for f in feats:
             f["properties"]["date_a"], f["properties"]["date_b"] = dates[i], dates[i + 1]
-            ev = Evidence(d_hh=f["properties"]["d_hh"], d_hv=f["properties"]["d_hv"], worldcover=None)
+            wc = _worldcover_at(f["properties"]["cx"], f["properties"]["cy"])
+            ev = Evidence(d_hh=f["properties"]["d_hh"], d_hv=f["properties"]["d_hv"], worldcover=wc)
             x = explain(ev)
             f["properties"]["explanation"] = {
                 "driver": x.driver, "mechanism": x.mechanism, "confidence": x.confidence,
@@ -123,7 +205,10 @@ def build(aoi_name, data_root=None):
             _write_u8_geotiff(out_dir / "change.tif", cls, crs, transform, nodata=255)
 
     moves_pct = {}
-    if len(dates) >= 2:
+    if len(dates) < MIN_OBS_MOVE:
+        reason_parts.append(f"only {len(dates)} observation(s); Dance Card classification needs at least "
+                             f"{MIN_OBS_MOVE} observations")
+    else:
         codes, when = classify(hh, hv, tuple(dates))
         valid = codes != 0
         total_valid = max(int(valid.sum()), 1)
@@ -136,9 +221,12 @@ def build(aoi_name, data_root=None):
         "aoi": aoi_name, "track": cfg["track"], "dates": dates,
         "water_km2": water_km2, "changes": change_summary, "n_events": len(all_events),
         "moves_pct": moves_pct, "reason": "; ".join(reason_parts) or None,
-        "gaps": [[s, e, why] for s, e, why in __import__("orion.nisar.config", fromlist=["MISSION_GAPS"]).MISSION_GAPS],
+        "gaps": [[s, e, why] for s, e, why in MISSION_GAPS],
+        "provenance": {"selected_dates": selected_dates, "omitted_dates": omitted_dates, "cache_key": cache_key},
     }
-    (out_dir / "summary.json").write_text(json.dumps(summary, indent=2))
-    (out_dir / "events.geojson").write_text(json.dumps({"type": "FeatureCollection", "features": all_events}, indent=2))
-    marker.touch()
+    summary_path.write_text(json.dumps(summary, indent=2))
+    # No indent/pretty-printing here: this file is machine-served (api.py), never hand-edited, and with
+    # thousands of real speckle-driven events per-number newlines would multiply its size for no reason.
+    (out_dir / "events.geojson").write_text(
+        json.dumps({"type": "FeatureCollection", "features": all_events}, separators=(",", ":")))
     return BuildResult(out_dir, "; ".join(reason_parts) or None, summary)

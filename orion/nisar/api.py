@@ -1,3 +1,4 @@
+# Generated with AI assistance (Codex) — reviewed by Person B
 """FastAPI REST application for the NISAR surface change app.
 
 Provides tiles, pixel time-series, summaries, events, and dataset capabilities

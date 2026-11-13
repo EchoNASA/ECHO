@@ -1,3 +1,4 @@
+# Generated with AI assistance (Codex) — reviewed by Person B
 """Layer styling: what each named layer looks like on the map, and the plain-language legend text that goes with
 it. render() never needs the network, the DB, or any heavy library — numpy only."""
 import numpy as np

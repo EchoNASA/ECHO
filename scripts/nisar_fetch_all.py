@@ -53,7 +53,9 @@ def download(url, dest):
     return code, int(size)
 
 
-def run_aoi(aoi_name):
+def run_aoi(aoi_name, only_dates=None):
+    """only_dates restricts this run to a subset of the manifest's dates (e.g. so one AOI's fetch can be
+    split across several machines, each taking a disjoint slice) -- resumability/skip-if-exists is unchanged."""
     cfg = aoi(aoi_name)
     manifest = json.loads((MANIFEST_DIR / f"{aoi_name}.json").read_text())
     stack_dir = NISAR_DATA / aoi_name / "stack"
@@ -61,6 +63,11 @@ def run_aoi(aoi_name):
     scratch_h5 = SCRATCH / f"{aoi_name}.h5"
 
     dates = ordered_dates(aoi_name, manifest["dates"])
+    if only_dates is not None:
+        missing = [d for d in only_dates if d not in dates]
+        if missing:
+            raise SystemExit(f"{aoi_name}: requested dates not in manifest: {missing}")
+        dates = [d for d in dates if d in only_dates]
     log(f"=== {aoi_name}: {len(dates)} dates on track {manifest['track']} ===")
     for date in dates:
         info = manifest["dates"][date]
@@ -101,7 +108,13 @@ def run_aoi(aoi_name):
 
 
 if __name__ == "__main__":
-    # User directive 2026-11-13: only run gandak (~54 GB) for now; rasuwa (~199 GB) deliberately held back.
-    for name in ("nepal_gandak",):
-        run_aoi(name)
-    log("=== nepal_gandak complete; nepal_rasuwa intentionally NOT started (user directive) ===")
+    # Usage: nisar_fetch_all.py <aoi> [date date ...]
+    # With no dates given, fetches every non-excluded manifest date for that AOI (full run). With dates
+    # given, fetches only those -- used to split one AOI's manifest across multiple machines running in
+    # parallel (each machine gets a disjoint slice of dates, same resumable script).
+    if len(sys.argv) < 2:
+        raise SystemExit(f"usage: {sys.argv[0]} <aoi> [date date ...]")
+    aoi_name = sys.argv[1]
+    dates_arg = sys.argv[2:] or None
+    run_aoi(aoi_name, only_dates=dates_arg)
+    log(f"=== {aoi_name} ({'subset: ' + ','.join(dates_arg) if dates_arg else 'full manifest'}) complete ===")

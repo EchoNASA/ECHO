@@ -1,3 +1,4 @@
+# Generated with AI assistance (Codex) — reviewed by Person B
 """Dataset provider implementations for NISAR.
 
 Provides:

@@ -1,3 +1,4 @@
+# Generated with AI assistance (Codex) — reviewed by Person B
 """Shared bundle manifest validator and index loader for prepared NISAR datasets.
 
 Loads and validates local dataset bundles (both synthetic demo and real bundles),
