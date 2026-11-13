@@ -64,6 +64,21 @@ AOIS = {
         "dry_ref": (), "display_res_m": 20, "stretch": True,
         "story": "Below-sea-level polders: flooded, pumped, planted",
     },
+    # Manifests built from a live ASF search on 2026-11-14 (same convention as the header docstring);
+    # tracks picked as the densest cohort intersecting each bbox. "stretch": new, not yet in the core demo.
+    "haylibubbi_volcano": {
+        # Track 165D_082 is the densest cohort over this AOI but is single-pol (SHSH, HHHH only, no HVHV) --
+        # reader.py requires HVHV, so 172A_008 (dual-pol DHDH) is used instead.
+        "bbox": (40.55, 13.15, 40.95, 13.55), "track": "172A_008", "exclude_dates": [],
+        "dry_ref": ("2025-11-09",), "display_res_m": 20, "stretch": True,
+        "story": "Hayli Gubbi (Afar, Ethiopia) erupted Nov 23 2025, its first in ~12,000 years; "
+                 "dike-driven crustal deformation",
+    },
+    "khumbu_glacier": {
+        "bbox": (86.75, 27.90, 87.05, 28.10), "track": "048D_074", "exclude_dates": [],
+        "dry_ref": ("2025-11-25",), "display_res_m": 20, "stretch": True,
+        "story": "Khumbu Glacier (Everest region, Nepal) seasonal flow and melt, 2025-2026",
+    },
 }
 
 
