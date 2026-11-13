@@ -48,4 +48,7 @@ export function renderChart(svgEl, series, opts = {}) {
   if (hi >= 0) svgEl.append(make('line', { x1: x(times[hi]), x2: x(times[hi]), y1: top, y2: bottom, stroke: '#e8eaed', 'stroke-dasharray': '4 4', 'data-highlight': opts.highlightDate }));
   svgEl.append(make('text', { x: left, y: 244, fill: '#00d4ff', 'font-size': 12 }, '● HH'));
   svgEl.append(make('text', { x: left + 70, y: 244, fill: '#ffdc78', 'font-size': 12 }, '● HV'));
+  if (opts.comparisonNote) {
+    svgEl.append(make('text', { x: left + 140, y: 244, fill: '#b8bdc8', 'font-size': 10, 'data-note': 'cohort' }, opts.comparisonNote));
+  }
 }

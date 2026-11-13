@@ -5,6 +5,7 @@ export function h(tag, props = {}, ...kids) {
     if (value == null || value === false) continue;
     if (key === 'class' || key === 'className') el.className = value;
     else if (key.startsWith('on') && typeof value === 'function') el.addEventListener(key.slice(2).toLowerCase(), value);
+    else if (key === 'disabled') { el.disabled = Boolean(value); if (value) el.setAttribute('disabled', ''); }
     else el.setAttribute(key, value === true ? '' : String(value));
   }
   function append(child) {

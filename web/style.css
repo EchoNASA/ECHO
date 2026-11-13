@@ -115,6 +115,10 @@ h3.sub { margin: 14px 0 6px; font-size: 12px; font-weight: 600; color: var(--tex
 .nisar-app [hidden] { display: none !important; }
 .nisar-app .topbar { position: sticky; margin: 12px; top: 12px; left: auto; right: auto; height: auto; min-height: 52px; flex-wrap: wrap; padding: 10px 16px; }
 .nisar-app #app-status { margin-left: auto; font-size: 11px; max-width: 360px; overflow-wrap: anywhere; }
+.demo-banner { margin: 0 12px 12px; padding: 8px 16px; background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.45); border-radius: var(--panel-radius); color: #ffdc78; font-size: 12px; display: flex; align-items: center; gap: 8px; box-shadow: 0 4px 16px rgba(245, 158, 11, 0.1); }
+.demo-banner strong { background: rgba(245, 158, 11, 0.25); border: 1px solid rgba(245, 158, 11, 0.5); padding: 2px 6px; border-radius: 4px; letter-spacing: .05em; }
+.provenance-tag { font-size: 10px; color: var(--text-secondary); margin-left: 6px; }
+select option:disabled { color: var(--text-dim); font-style: italic; }
 .nisar-main { margin: 12px; }
 .nisar-main h1 { font-size: 20px; margin: 0 0 10px; }
 .nisar-main h2 { font-size: 15px; margin: 0 0 10px; }
