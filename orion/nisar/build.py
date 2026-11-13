@@ -202,5 +202,8 @@ def build(aoi_name, data_root=None, selected_dates=None):
         "provenance": {"selected_dates": selected_dates, "omitted_dates": omitted_dates, "cache_key": cache_key},
     }
     summary_path.write_text(json.dumps(summary, indent=2))
-    (out_dir / "events.geojson").write_text(json.dumps({"type": "FeatureCollection", "features": all_events}, indent=2))
+    # No indent/pretty-printing here: this file is machine-served (api.py), never hand-edited, and with
+    # thousands of real speckle-driven events per-number newlines would multiply its size for no reason.
+    (out_dir / "events.geojson").write_text(
+        json.dumps({"type": "FeatureCollection", "features": all_events}, separators=(",", ":")))
     return BuildResult(out_dir, "; ".join(reason_parts) or None, summary)

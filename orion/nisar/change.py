@@ -9,6 +9,7 @@ import numpy as np
 from pyproj import Transformer
 from rasterio.features import shapes
 from scipy import ndimage
+from shapely.geometry import mapping, shape
 
 from orion.change.gate import components
 from orion.nisar.config import CHANGE_DB, MIN_EVENT_PX
@@ -52,18 +53,31 @@ def events(cls, d_hh, d_hv, grid_transform, epsg, min_px=None):
         mean_hh = np.atleast_1d(mean_hh)
         mean_hv = np.atleast_1d(mean_hv)
         # One polygonize pass over the whole labeled array -> {label: geometry}, not one shapes() call per region.
-        geoms_by_label = {int(val): geom for geom, val in shapes(lab.astype(np.int32), mask=lab > 0,
-                                                                  transform=grid_transform) if int(val) in labels}
+        # Simplify in the source CRS (meters) at a half-pixel tolerance before reprojecting: this only removes
+        # near-collinear staircase vertices from the raster-to-polygon conversion, it does not change area_km2
+        # (computed from the pixel count above, not the geometry) or which pixels/components were detected.
+        simplify_tol_m = abs(grid_transform.a) / 2
+        geoms_by_label = {int(val): mapping(shape(geom).simplify(simplify_tol_m, preserve_topology=True))
+                           for geom, val in shapes(lab.astype(np.int32), mask=lab > 0, transform=grid_transform)
+                           if int(val) in labels}
         for r, m_hh, m_hv in zip(regions, mean_hh, mean_hv):
             area_m2 = r.area * px_area_m2
             cy_px, cx_px = r.centroid
             cx, cy = grid_transform * (cx_px, cy_px)
             lon, lat = to_lonlat.transform(cx, cy)
             geom = geoms_by_label.get(r.label)
-            if geom is not None:
+            # Rounded to ~0.1 m at this latitude (1e-6 deg) — plenty for a map display, far below GCOV's own
+            # pixel size, and keeps the served GeoJSON from carrying full float64 (~17 significant digit) noise.
+            def _ll(x, y):
+                lo, la = to_lonlat.transform(x, y)
+                return [round(lo, 6), round(la, 6)]
+            if geom is not None and geom["type"] == "Polygon":
+                geom = {"type": geom["type"], "coordinates": [[_ll(x, y) for x, y in ring]
+                                                                for ring in geom["coordinates"]]}
+            elif geom is not None:  # rare: simplify split a pinched component into a MultiPolygon
                 geom = {"type": geom["type"],
-                        "coordinates": [[list(to_lonlat.transform(x, y)) for x, y in ring]
-                                        for ring in geom["coordinates"]]}
+                        "coordinates": [[[_ll(x, y) for x, y in ring] for ring in poly]
+                                         for poly in geom["coordinates"]]}
             feats.append({
                 "type": "Feature",
                 "geometry": geom,

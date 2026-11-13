@@ -35,12 +35,54 @@ Branch: `work/nepal-data-backend`. Own processing and backend tests; do not edit
   slow; the API/UI lane should decide whether to paginate, simplify, or raise `MIN_EVENT_PX` for display
   (not addressed here — out of this lane's current task scope, flagging for joint decision).
 
+## Task 3 — shrink events.geojson, fetch real WorldCover, build the UI integration bundle (D5)
+- `events.geojson` size fix (pure representation change, no science/count change — area_km2 comes from
+  pixel counts, not geometry): simplified each event polygon at a half-pixel tolerance in its source CRS
+  before reprojecting (`change.py::events()`), rounded reprojected lon/lat to 1e-6 deg (~0.1 m, far below
+  GCOV's own pixel size), and dropped `indent=2` pretty-printing for `events.geojson` specifically (kept for
+  `summary.json`, which is small and meant to be human-readable). Same 20,059 events, same areas/classes:
+  **127 MB → 31.6 MB**. Added `shapely` as a new dependency for this (`uv add shapely`) — nothing else
+  changed it; it's a lightweight pure-geometry library, not in the torch/faiss/sklearn/open_clip-forbidden
+  category from AGENTS.md rule 7.
+- WorldCover fetch (`orion/nisar/context.py`, new — network-only module per AGENTS.md rule 5): downloads the
+  ESA WorldCover 10 m 2021 tiles (public AWS Open Data, no credentials) covering an AOI's bbox, mosaics and
+  reprojects them onto that AOI's exact stack grid (nearest-neighbor, since it's categorical), writes
+  `context/worldcover.tif`. **Measured problem**: this machine's connection throttles raw S3 (`*.s3.*.amazonaws.com`)
+  specifically to ~22-25 KB/s single-stream (general internet and NASA Earthdata downloads are normal speed,
+  ~2.5 MB/s and ~9-10 MB/s respectively) — a 123 MB WorldCover tile would take over an hour at that rate.
+  Measured ~5x aggregate throughput from 6 parallel range-requests to the same host (~124 KB/s), so
+  `context._download()` now does a parallel ranged download instead of one stream. 4 tiles are needed for
+  Gandak's bbox (N24E081/N24E084/N27E081/N27E084, confirmed to exist via HEAD requests); fetch was still
+  running in the background when this note was written — **check `data/nisar/nepal_gandak/context/worldcover.tif`
+  for whether it finished**; if not, rerun `uv run python3 -c "from orion.nisar.context import fetch_worldcover; print(fetch_worldcover('nepal_gandak'))"`.
+  D4 itself (wiring the per-event `Evidence.worldcover` lookup in `build.py`, currently hardcoded `None`) is
+  **still not done** — fetching the raster is a prerequisite, not the fix; do that wiring once the raster
+  exists, then rebuild and confirm land-cover-dependent explainer rules (flooded vegetation/biomass
+  loss/crop growth/harvest) actually fire on at least one real event.
+- D5 integration bundle: `scripts/make_sample_bundle.py` crops the real, documented compatible 4-date Gandak
+  cohort to a 500x500 px (~10x10 km) window centered on the real water signal in the Sep 28 image, then calls
+  `build()` **on the crop itself** (not crop-after-build) so `summary.json`/`events.geojson`/rasters all
+  describe exactly the same area, per context.md's requirement. Output: **9.2 MB** total
+  (`/tmp/nisar_sample_bundle`, zipped at `/tmp/nisar_sample_bundle.zip`, 7.2 MB). Smoke-tested through the
+  real `create_app()` with FastAPI's TestClient: `/api/nisar/aois`, `/summary`, an in-bounds tile at z12 (200,
+  real PNG bytes), `/series` at the bundle's center (real dB values returned), `/events` (700 features) all
+  passed. **Honesty note for whoever uses this bundle**: this small crop's own water_km2 trend (14.1 → 14.35
+  → 7.6 → 10.2) does NOT match the full-AOI flood story (147.7 → 152.6 → 174.3 → 111.6) — it's a real but
+  spatially local pattern, not a miniature of the AOI-wide flood pulse. Don't present it as reproducing the
+  flood narrative; it's for exercising the API/UI against real raster/vector shapes and values, not for the
+  Story tab's narrative.
+- Laptop 2 needs this bundle transferred by some channel other than Git (per context.md section 9) — e.g.
+  copy `/tmp/nisar_sample_bundle.zip` via a drive/cloud share, unzip it anywhere, then run the app with
+  `--data-root` (or the `data_root` positional arg to `create_app`) pointed at the unzipped folder instead of
+  `data/nisar`.
+
 ## Next task
-D4 (worldcover=None still passed into every Evidence in build.py — land-cover rules can never fire even once
-a worldcover.tif exists) and D5 (small integration bundle for Laptop 2) remain open.
+D4 (finish wiring `Evidence.worldcover` once the real raster lands) is the only item left open from the
+original D1-D5 list.
 
 ## AI usage
 | Session | Tool | Work | Review |
 |---|---|---|---|
 | 2026-11-13 | pi/GPT | inventory; classifier regression tests, performance/nodata fix; real-cube timing | Human review pending; integrator should copy to private AI log |
 | 2026-11-13 | Claude | build() cohort/grid/cache-key protections (TDD against pi's failing tests); real 4-date Gandak build run and sanity-checked | Human review pending; integrator should copy to private AI log |
+| 2026-11-13 | Claude | events.geojson size fix; WorldCover fetcher (context.py) with parallel downloader; UI integration sample bundle, smoke-tested end to end | Human review pending; integrator should copy to private AI log |
