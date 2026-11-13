@@ -52,6 +52,7 @@
         <div id="compare-label" class="mono side-label side-right"></div>
       </div>
       <div id="map-loading" class="map-loading" role="status" hidden><div class="mono">LOADING PASSES</div><div class="bar"><span></span></div><div id="map-loading-text" class="mono dim"></div></div>
+      <div id="map-na" class="map-na hatch" hidden><span id="map-na-text" class="mono map-na-text" role="status"></span></div>
       <div id="map-toast" class="toast" role="status" hidden></div>
     </div>
 
@@ -103,7 +104,7 @@
         <div id="legend" class="legend" aria-label="Selected layer legend"></div>
       </div>
       <div class="panel-foot row-between">
-        <span>Change outlines</span>
+        <span>Change outlines<span id="outlines-note" class="mono fine outlines-note"></span></span>
         <button id="show-events" class="switch" type="button" aria-pressed="true" aria-label="Show change region outlines"><span></span></button>
       </div>
     </aside>
@@ -127,6 +128,14 @@
       </div>
     </aside>
 
+    <aside id="compare-card-left" class="glass compare-card compare-card-left" aria-label="Left side of comparison" hidden>
+      <div class="row-between"><span class="eyebrow"><span class="c8">◀</span> Left side</span></div>
+      <div class="field"><span>Layer</span><div id="compare-left-layer" class="left-layer"></div></div>
+      <div id="compare-left-legend" class="compare-legend"></div>
+      <div>
+        <div class="row-between"><span class="field-label">Date</span><span id="compare-left-date" class="mono fine c8"></span></div>
+      </div>
+    </aside>
     <aside id="compare-card" class="glass compare-card" aria-label="Right side of comparison" hidden>
       <div class="row-between"><span class="eyebrow">Right side <span class="c9">▶</span></span><span class="row-gap">
         <button id="compare-swap" class="ibtn sm" type="button" aria-label="Swap left and right"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M7 7h13l-4-4M17 17H4l4 4"/></svg></button>
@@ -180,7 +189,7 @@
       <section class="hero">
         <div class="hero-l"><div class="eyebrow c8">NISAR · L-band radar · NASA–ISRO</div><h1>Follow the<br>observations.</h1></div>
         <div class="hero-r"><p>Cameras need sunlight and clear skies. Radar brings its own light. NISAR sends microwave pulses through cloud, rain and night, and listens for the echo. When the ground changes, the echo changes.</p>
-          <div class="row-gap"><a href="#key" class="btn lg">How to read this</a></div></div>
+          <div class="row-gap"><button id="story-cta" class="btn btn-p lg" type="button" hidden></button><a href="#key" class="btn lg">How to read this</a></div></div>
       </section>
       <figure class="hero-fig">
         <svg viewBox="0 0 1200 340" preserveAspectRatio="xMidYMid slice" width="100%" height="100%" role="img" aria-label="Illustration: on the left, cloud hides the valley; on the right, radar shows the river and flood water through the cloud">

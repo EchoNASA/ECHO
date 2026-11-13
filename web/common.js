@@ -119,3 +119,33 @@ export function tilesForBbox(bbox) {
   }
   return { z, view: [x0, y0, x1 - x0, y1 - y0], tiles };
 }
+
+// ---- Timeline / compare helpers (lane UI) ----
+export const addDays = (date, n) => new Date((dayNum(date) + n) * 86400000).toISOString().slice(0, 10);
+/** Estimate only: NISAR repeats a track every 12 days. */
+export const nextPassEstimate = last => (validDate(last) ? addDays(last, 12) : null);
+const SWIPE_KEYS = { ArrowLeft: -5, ArrowRight: 5, PageDown: -10, PageUp: 10 };
+export const swipeDelta = key => (Object.hasOwn(SWIPE_KEYS, key) ? SWIPE_KEYS[key] : null);
+const inGap = (date, gaps) => (gaps || []).some(([a, b]) => dayNum(a) < dayNum(date) && dayNum(date) < dayNum(b));
+/** Nearest real pass to a position (0-100 % of the first→last span); passes inside an outage gap are skipped. */
+export function snapToPass(dates, gaps, pct) {
+  const list = [...new Set((dates || []).filter(validDate))].sort().filter(d => !inGap(d, gaps));
+  if (!list.length) return null;
+  const first = dayNum(list[0]), last = dayNum(list.at(-1));
+  const target = first + Math.max(0, Math.min(100, pct)) / 100 * (last - first);
+  return list.reduce((best, d) => (Math.abs(dayNum(d) - target) < Math.abs(dayNum(best) - target) ? d : best));
+}
+/** Compare date chips: real passes in order, plus one disabled gap entry where an outage falls between two passes. */
+export function compareChips(dates, gaps) {
+  const sorted = [...new Set((dates || []).filter(validDate))].sort(), out = [], used = new Set();
+  sorted.forEach((date, i) => {
+    if (i > 0) {
+      for (const [a, b, why] of gaps || []) {
+        const key = `${a}|${b}`;
+        if (!used.has(key) && dayNum(a) < dayNum(date) && dayNum(b) > dayNum(sorted[i - 1])) { used.add(key); out.push({ gap: true, reason: why, from: a, to: b }); break; }
+      }
+    }
+    out.push({ date });
+  });
+  return out;
+}

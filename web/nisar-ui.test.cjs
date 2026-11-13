@@ -157,3 +157,34 @@ test('story thumbnail mosaic covers the whole AOI inside the served zoom range',
   }
   assert.equal(m.tiles[0].x, Math.floor((83.80 + 180) / 360 * 2 ** m.z));
 });
+
+test('snapToPass snaps to the nearest real pass and never lands inside a gap', async () => {
+  const { snapToPass } = await helpers();
+  const dates = ['2026-07-30', '2026-08-11', '2026-08-23', '2026-09-04'];
+  assert.equal(snapToPass(dates, [], 0), '2026-07-30');
+  assert.equal(snapToPass(dates, [], 100), '2026-09-04');
+  assert.equal(snapToPass(dates, [], 40), '2026-08-11'); // 40% of 36 days = day 14.4 -> 08-11 (day 12)
+  assert.equal(snapToPass(dates, [], 55), '2026-08-23'); // day 19.8 -> 08-23 (day 24) vs 08-11 (day 12)
+  // a pass reported inside an outage gap is skipped
+  assert.equal(snapToPass(dates, [['2026-08-05', '2026-08-15', 'Not acquiring']], 40), '2026-08-23'); // 08-11 is inside the gap
+  assert.equal(snapToPass([], [], 50), null);
+  assert.equal(snapToPass(['2026-08-01'], [], 90), '2026-08-01');
+});
+
+test('next pass estimate is last pass + 12 days; swipe keys step 5 percent', async () => {
+  const { nextPassEstimate, swipeDelta } = await helpers();
+  assert.equal(nextPassEstimate('2026-11-03'), '2026-11-15');
+  assert.equal(nextPassEstimate('2026-12-25'), '2027-01-06');
+  assert.equal(nextPassEstimate('bad'), null);
+  assert.equal(swipeDelta('ArrowRight'), 5); assert.equal(swipeDelta('ArrowLeft'), -5);
+  assert.equal(swipeDelta('PageUp'), 10); assert.equal(swipeDelta('x'), null);
+});
+
+test('compare chips insert one disabled gap chip between passes spanning an outage', async () => {
+  const { compareChips } = await helpers();
+  const dates = ['2026-07-30', '2026-08-23', '2026-09-04'];
+  const chips = compareChips(dates, [['2026-08-01', '2026-08-20', 'Not acquiring'], ['2026-08-01', '2026-08-20', 'Not acquiring']]);
+  assert.deepEqual(chips.map(c => c.gap ? 'gap' : c.date), ['2026-07-30', 'gap', '2026-08-23', '2026-09-04']);
+  assert.equal(chips[1].reason, 'Not acquiring');
+  assert.equal(compareChips(dates, []).filter(c => c.gap).length, 0);
+});
