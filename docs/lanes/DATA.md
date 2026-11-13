@@ -16,10 +16,31 @@ Branch: `work/nepal-data-backend`. Own processing and backend tests; do not edit
 - Real original three-date cube `(3,4259,4070)` classified in **0.016 s**, yielding only nodata/insufficient-observation codes as required. Read actual existing Aug23/Sep28/Oct10 stack files; wrapped run in a 40 s timeout. This fixes the wasteful three-date path; it does not establish runtime for a future eligible full six-plus-date cube.
 - No downloads, frontend edits, API edits, pushes or credential changes.
 
+## Task 2 — protect build() against incompatible cohorts, finish real Gandak build
+- Implemented against the 7 failing tests already in `tests/nisar/test_build_general.py`: `build()` now
+  rejects misaligned grids (crs/transform/shape) before writing anything, rejects a manifest-mixed-mode
+  cohort, accepts an explicit `selected_dates=` with `provenance.selected_dates`/`omitted_dates` recorded in
+  `summary.json`, and replaces the old mtime-only `.done` marker with a `provenance.cache_key` (hash of input
+  file identity + `CHANGE_DB` + every `orion/nisar/*.py` mtime) so a config or code change invalidates stale
+  cached output, not just a changed input file. Full suite: 59 passed (52 existing + 7 new).
+- Ran the real Gandak build on the documented compatible cohort (Jul 06 / Sep 04 / Sep 28 / Oct 10 —
+  DHDH_M/PROVISIONAL/20m): completed in **37.3 s** (vs. the killed hang on the old nanpercentile path),
+  removed the earlier stale partial-build output first. Real result: `water_km2` 147.7 → 152.6 → **174.3**
+  (Sep 28, closest image to the Sep 27 flood peak) → 111.6 (Oct 10, receding) — matches the AOI's documented
+  story. `n_events=20059` (median area 0.019 km², largest 234.3 km²); `moves_pct={}` with an honest reason
+  ("only 4 observation(s); Dance Card classification needs at least 6") rather than a forced classification.
+  `reason` also still reports the missing WorldCover layer (D4, not yet done).
+- Note for whoever serves this to the UI: `events.geojson` is **127 MB** or ~20k features, almost all tiny
+  speckle-driven blobs at/near the `MIN_EVENT_PX` floor. Serving this whole file to a browser as-is will be
+  slow; the API/UI lane should decide whether to paginate, simplify, or raise `MIN_EVENT_PX` for display
+  (not addressed here — out of this lane's current task scope, flagging for joint decision).
+
 ## Next task
-Protect build against incompatible grids/metadata; allow explicit selected dates; invalidate cache by inputs/config/code; build only a documented compatible cohort and record limitations. Preserve original stacks.
+D4 (worldcover=None still passed into every Evidence in build.py — land-cover rules can never fire even once
+a worldcover.tif exists) and D5 (small integration bundle for Laptop 2) remain open.
 
 ## AI usage
 | Session | Tool | Work | Review |
 |---|---|---|---|
 | 2026-11-13 | pi/GPT | inventory; classifier regression tests, performance/nodata fix; real-cube timing | Human review pending; integrator should copy to private AI log |
+| 2026-11-13 | Claude | build() cohort/grid/cache-key protections (TDD against pi's failing tests); real 4-date Gandak build run and sanity-checked | Human review pending; integrator should copy to private AI log |

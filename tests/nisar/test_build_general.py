@@ -52,3 +52,73 @@ def test_build_no_stack_files_reason(tmp_path):
 
 
 import pytest  # noqa: E402
+
+
+@pytest.fixture
+def two_date_stack(tmp_path, monkeypatch):
+    import orion.nisar.config as cfg
+    monkeypatch.setitem(cfg.AOIS, "test_aoi", {"track": "001A_001", "exclude_dates": []})
+    dates = ["2026-06-01", "2026-06-13"]
+    paths = []
+    for d in dates:
+        p = tmp_path / "test_aoi" / "stack" / f"001A_001_{d.replace('-', '')}.tif"
+        _write_stack(p, np.full((24, 24), -10.0), np.full((24, 24), -18.0))
+        paths.append(p)
+    return dates, paths
+
+
+@pytest.mark.parametrize("change", ["transform", "crs", "shape"])
+def test_build_rejects_misaligned_grids_before_writing(tmp_path, two_date_stack, change):
+    _, paths = two_date_stack
+    with rasterio.open(paths[1]) as r:
+        profile = r.profile
+        data = r.read()
+    if change == "transform":
+        profile["transform"] = Affine(20, 0, 400020, 0, -20, 1410000)
+    elif change == "crs":
+        profile["crs"] = "EPSG:32644"
+    else:
+        profile["height"] -= 1
+        data = data[:, :-1]
+    with rasterio.open(paths[1], "w", **profile) as r:
+        r.write(data)
+    with pytest.raises(ValueError, match="grid"):
+        build("test_aoi", data_root=tmp_path)
+    assert not (tmp_path / "test_aoi" / "products" / "water_2026-06-01.tif").exists()
+
+
+def test_explicit_dates_and_insufficient_moves_are_recorded(tmp_path, two_date_stack):
+    dates, _ = two_date_stack
+    result = build("test_aoi", data_root=tmp_path, selected_dates=dates[:1])
+    assert result.summary["dates"] == dates[:1]
+    assert result.summary["moves_pct"] == {}
+    assert "6" in result.reason and "observation" in result.reason
+    assert result.summary["provenance"]["selected_dates"] == dates[:1]
+    assert result.summary["provenance"]["omitted_dates"] == dates[1:]
+
+
+def test_invalid_selected_dates_are_rejected(tmp_path, two_date_stack):
+    with pytest.raises(ValueError, match="selected"):
+        build("test_aoi", data_root=tmp_path, selected_dates=["2026-01-01"])
+
+
+def test_config_change_invalidates_cache(tmp_path, two_date_stack, monkeypatch):
+    import orion.nisar.build as module
+    first = build("test_aoi", data_root=tmp_path)
+    monkeypatch.setattr(module, "CHANGE_DB", 123.0)
+    second = build("test_aoi", data_root=tmp_path)
+    assert first.summary["provenance"]["cache_key"] != second.summary["provenance"]["cache_key"]
+
+
+def test_mixed_catalogue_modes_are_rejected(tmp_path, two_date_stack, monkeypatch):
+    import orion.nisar.config as cfg
+    dates, _ = two_date_stack
+    monkeypatch.setattr(cfg, "MANIFEST_DIR", tmp_path)
+    (tmp_path / "test_aoi.json").write_text(json.dumps({
+        "track": "001A_001", "dates": {
+            dates[0]: {"mode": "DHDH_M", "maturity": "PROVISIONAL"},
+            dates[1]: {"mode": "QPDH_A", "maturity": "PROVISIONAL"},
+        },
+    }))
+    with pytest.raises(ValueError, match="mode|cohort|compatible"):
+        build("test_aoi", data_root=tmp_path)
