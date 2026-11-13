@@ -35,7 +35,12 @@ MISSION_GAPS = [("2026-07-27", "2026-08-10", "NISAR mission data outage")]
 # manifest lives in manifests/<key>.json (the one being fetched in this build); "stretch" AOIs are cut first.
 AOIS = {
     "nepal_gandak": {
-        "bbox": (83.80, 26.85, 84.60, 27.60), "track": "149D_075", "exclude_dates": ["2026-09-16"],
+        # 2026-09-16 was excluded here from the start with no documented reason; it's a QPDH_A/config-2005
+        # product, same grid-config as the DHDH_M dates (confirmed against real files, see
+        # docs/lanes/DATA.md) -- almost certainly excluded by the same over-conservative "different
+        # polarization label = incompatible" assumption that build.py's mode check used to make, now fixed.
+        # Re-included 2026-11-14.
+        "bbox": (83.80, 26.85, 84.60, 27.60), "track": "149D_075", "exclude_dates": [],
         "dry_ref": ("2026-10-22",), "display_res_m": 40, "stretch": False,
         "story": "Record Gandak/Narayani flood; peak Sep 27, imaged Sep 28",
     },

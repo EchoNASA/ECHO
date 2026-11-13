@@ -148,3 +148,20 @@ def test_mixed_catalogue_modes_are_rejected(tmp_path, two_date_stack, monkeypatc
     }))
     with pytest.raises(ValueError, match="mode|cohort|compatible"):
         build("test_aoi", data_root=tmp_path)
+
+
+def test_same_config_different_polarization_mode_is_accepted(tmp_path, two_date_stack, monkeypatch):
+    """A dual-pol (DHDH_M) and quad-pol (QPDH_A) product sharing the same grid-config number ("2005", say)
+    DO share the same grid in practice (verified against real Gandak data in docs/lanes/DATA.md) -- unlike
+    the mismatched-config case above, build() must accept this rather than rejecting by polarization label."""
+    import orion.nisar.config as cfg
+    dates, _ = two_date_stack
+    monkeypatch.setattr(cfg, "MANIFEST_DIR", tmp_path)
+    (tmp_path / "test_aoi.json").write_text(json.dumps({
+        "track": "001A_001", "dates": {
+            dates[0]: {"mode": "DHDH_M", "config": "2005", "maturity": "PROVISIONAL"},
+            dates[1]: {"mode": "QPDH_A", "config": "2005", "maturity": "PROVISIONAL"},
+        },
+    }))
+    result = build("test_aoi", data_root=tmp_path)
+    assert result.summary["dates"] == dates

@@ -68,14 +68,19 @@ def _check_aligned_grids(dated_paths):
 
 
 def _check_compatible_modes(aoi_name, dates):
-    """Raise if the manifest records more than one catalogue 'mode' among the dates being stacked — mixing
-    acquisition modes is not a defensible single series."""
+    """Raise if the manifest records more than one catalogue grid 'config' among the dates being stacked.
+    This keys on the frame-config number (e.g. "2005" vs "4005" in the granule ID), which is what actually
+    determines pixel spacing/grid origin -- confirmed empirically (see docs/lanes/DATA.md) that a dual-pol
+    (DHDH) and quad-pol (QPDH) product sharing the same config number share the same grid too, so mixing
+    those is fine; mixing config numbers is not, regardless of polarization label. Falls back to the older
+    'mode' field for any manifest written before this field existed, so older fixtures still work."""
     man = get_manifest(aoi_name)
-    modes = {d: man["dates"][d]["mode"] for d in dates if d in man["dates"] and "mode" in man["dates"][d]}
-    distinct = sorted(set(modes.values()))
+    configs = {d: man["dates"][d].get("config", man["dates"][d].get("mode"))
+               for d in dates if d in man["dates"] and ("config" in man["dates"][d] or "mode" in man["dates"][d])}
+    distinct = sorted(set(configs.values()))
     if len(distinct) > 1:
-        raise ValueError(f"incompatible cohort: dates {sorted(modes)} use different catalogue modes {distinct}; "
-                          f"pass selected_dates to pick one compatible mode")
+        raise ValueError(f"incompatible cohort: dates {sorted(configs)} use different catalogue configs "
+                          f"{distinct}; pass selected_dates to pick one compatible config")
 
 
 def _cache_key(dated_paths, selected_dates, omitted_dates, exclude_dates):
