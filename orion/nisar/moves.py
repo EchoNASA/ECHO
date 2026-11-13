@@ -54,22 +54,38 @@ def _running_median3(cube):
     return out
 
 
+def _percentile(cube, q):
+    """Vectorized linear nanpercentile along short time axes (no per-pixel Python calls)."""
+    values = np.sort(np.where(np.isfinite(cube), cube, np.nan), axis=0)
+    count = np.isfinite(values).sum(axis=0)
+    position = np.maximum(count - 1, 0) * (q / 100.0)
+    lo = np.floor(position).astype(np.intp)
+    hi = np.ceil(position).astype(np.intp)
+    lower = np.take_along_axis(values, lo[None], axis=0)[0]
+    upper = np.take_along_axis(values, hi[None], axis=0)[0]
+    return lower + (upper - lower) * (position - lo)
+
+
 def classify(hh, hv, dates):
     """hh, hv: (T,H,W) dB, NaN=invalid. dates: tuple of ISO date strings, len T. Returns (codes uint8 (H,W),
     when_doy float32 (H,W) day-of-year of the pixel's event date, NaN where no event)."""
     import datetime
 
+    if hh.ndim != 3 or hv.shape != hh.shape or len(dates) != hh.shape[0]:
+        raise ValueError("hh/hv must have matching (T,H,W) shapes and T dates")
     T, H, W = hh.shape
-    codes = np.zeros((H, W), np.uint8)  # 0 = nodata
+    codes = np.zeros((H, W), np.uint8)  # 0 = nodata / insufficient observations
     when = np.full((H, W), np.nan, np.float32)
+    if T < MIN_OBS_MOVE:
+        return codes, when
 
     n_valid = np.isfinite(hh).sum(0)
     have_data = n_valid >= MIN_OBS_MOVE
+    if not have_data.any():
+        return codes, when
 
-    def p(a, q):
-        return np.nanpercentile(a, q, axis=0)
-
-    amp = np.maximum(p(hh, 95) - p(hh, 5), p(hv, 95) - p(hv, 5))
+    amp = np.maximum(_percentile(hh, 95) - _percentile(hh, 5),
+                     _percentile(hv, 95) - _percentile(hv, 5))
     is_steady = have_data & (amp < STEADY_AMP_DB)
 
     k_hh, d_hh, r_hh = _best_split(hh)
@@ -85,8 +101,8 @@ def classify(hh, hv, dates):
     is_cycle = np.zeros((H, W), bool)
     cycle_k = np.full((H, W), -1, np.int16)
     for p_idx in range(MIN_SEG, T - MIN_SEG):
-        before_med = np.nanmedian(hv_med[:p_idx], axis=0)
-        after_med = np.nanmedian(hv_med[p_idx + 1:], axis=0)
+        before_med = _percentile(hv_med[:p_idx], 50)
+        after_med = _percentile(hv_med[p_idx + 1:], 50)
         rise_before = hv_med[p_idx] - before_med >= CYCLE_DB
         rise_after = hv_med[p_idx] - after_med >= CYCLE_DB
         hit = rise_before & rise_after & ~is_cycle
@@ -97,7 +113,9 @@ def classify(hh, hv, dates):
     n_edge = min(3, T // 2) or 1
     first_mean = np.nanmean(hh[:n_edge], axis=0)
     last_mean = np.nanmean(hh[-n_edge:], axis=0)
-    hh_min_idx, hh_max_idx = np.nanargmin(hh, axis=0), np.nanargmax(hh, axis=0)
+    # All-invalid pixels remain code 0; unlike nanargmin/nanargmax these do not raise for them.
+    hh_min_idx = np.argmin(np.where(np.isfinite(hh), hh, np.inf), axis=0)
+    hh_max_idx = np.argmax(np.where(np.isfinite(hh), hh, -np.inf), axis=0)
     rows, cols = np.indices((H, W))
     min_val = hh[hh_min_idx, rows, cols]
     max_val = hh[hh_max_idx, rows, cols]
