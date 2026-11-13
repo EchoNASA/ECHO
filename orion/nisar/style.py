@@ -1,4 +1,3 @@
-# Generated with AI assistance (Claude) — reviewed by lane E (orchestrator)
 """Layer styling: what each named layer looks like on the map, and the plain-language legend text that goes with
 it. render() never needs the network, the DB, or any heavy library — numpy only."""
 import numpy as np
@@ -68,10 +67,18 @@ def _render_categorical(layer, data):
     return rgb, alpha
 
 
-def render(layer, data):
-    """data: (bands, H, W) as read from the file. Returns (rgb uint8 (3,H,W), alpha uint8 (H,W))."""
+def render(layer, data, mask=None):
+    """data: (bands, H, W) or (H, W). Returns (rgb uint8 (3,H,W), alpha uint8 (H,W))."""
+    if data.ndim == 2:
+        data = data[None, ...]
     spec = LAYERS[layer]
     if spec["kind"] == "gray":
         lo, hi = spec["range"]
-        return _render_gray(data, lo, hi)
-    return _render_categorical(layer, data)
+        rgb, alpha = _render_gray(data, lo, hi)
+    else:
+        rgb, alpha = _render_categorical(layer, data)
+    if mask is not None:
+        if mask.ndim == 3:
+            mask = mask[0]
+        alpha = np.where(mask > 0, alpha, 0).astype(np.uint8)
+    return rgb, alpha

@@ -1,139 +1,174 @@
-# Generated with AI assistance (Claude) — reviewed by lane E (orchestrator)
-"""The NISAR app's API: tiles, pixel series, summary, events, story — for any AOI that has been built.
+"""FastAPI REST application for the NISAR surface change app.
 
-Reads only `data_root/<aoi>/{stack,products}/`, via paths resolved from an index built at request time (route
-parameters are never joined into a filesystem path without first being checked against that index — no path
-traversal). No torch/faiss/sklearn import anywhere in this module or its dependents.
+Provides tiles, pixel time-series, summaries, events, and dataset capabilities
+backed by a pluggable DatasetProvider (DemoProvider, RealProvider, or legacy directory).
 """
 import json
+import math
 from pathlib import Path
+from typing import Optional
 
 import numpy as np
 from fastapi import FastAPI, HTTPException, Response
 from fastapi.staticfiles import StaticFiles
-from pyproj import Transformer
+import pyproj
+import rasterio
 from rio_tiler.errors import TileOutsideBounds
 from rio_tiler.io import Reader
 from rio_tiler.utils import render as rt_render
 
 from orion.nisar.config import AOIS, MISSION_GAPS
+from orion.nisar.contracts import (
+    DatasetProvider,
+    PointOutsideCoverage,
+    RasterAsset,
+    UnavailableProduct,
+    UnknownAoi,
+)
+from orion.nisar.providers import BundleProvider
 from orion.nisar.style import LAYERS, LEGENDS, render as style_render
 
 
 def _find_stack(stack_dir: Path, track: str):
     out = []
-    for p in sorted(stack_dir.glob(f"{track}_*.tif")):
-        date_part = p.stem.split("_")[-1]
-        out.append((f"{date_part[:4]}-{date_part[4:6]}-{date_part[6:8]}", p))
+    if stack_dir.exists():
+        for p in sorted(stack_dir.glob(f"{track}_*.tif")):
+            date_part = p.stem.split("_")[-1]
+            out.append((f"{date_part[:4]}-{date_part[4:6]}-{date_part[6:8]}", p))
     out.sort()
     return out
 
 
-class AoiIndex:
-    """Built once per request (cheap: a few file stats), never trusts the URL beyond a dict lookup."""
+class LegacyDirectoryProvider:
+    """Adapts legacy unbundled data_root/<aoi>/{stack,products} layout to DatasetProvider."""
 
-    def __init__(self, root: Path, name: str):
-        self.root = root
-        self.name = name
-        self.cfg = AOIS.get(name)
-        if self.cfg is None:
-            raise HTTPException(404, f"unknown AOI {name!r}; known: {sorted(AOIS)}")
-        self.stack_dir = root / name / "stack"
-        self.products_dir = root / name / "products"
-        self.dated_stack = dict(_find_stack(self.stack_dir, self.cfg["track"]))
+    def __init__(self, root: Path):
+        self.root = Path(root)
 
-    def summary(self) -> dict:
-        p = self.products_dir / "summary.json"
-        if not p.exists():
-            raise HTTPException(404, f"{self.name} has not been built yet (no summary.json)")
-        return json.loads(p.read_text())
+    def dataset(self) -> dict:
+        return {
+            "schema_version": 1,
+            "dataset_id": "echo-legacy",
+            "dataset_version": "legacy-unbundled",
+            "mode": "real",
+            "synthetic": False,
+            "title": "Local observation data",
+            "disclosure": "Local unbundled NISAR outputs.",
+            "provenance_url": None,
+        }
 
-    def layer_path(self, layer: str, date: str) -> Path:
-        if layer not in LAYERS:
-            raise HTTPException(404, f"unknown layer {layer!r}; known: {sorted(LAYERS)}")
-        spec = LAYERS[layer]
-        if layer in ("hh", "hv"):
-            if date not in self.dated_stack:
-                raise HTTPException(404, f"no stack COG for {self.name} on {date!r}")
-            return self.dated_stack[date]
-        if spec["per_date"]:
-            p = self.products_dir / f"{layer}_{date}.tif"
-        else:
-            p = self.products_dir / f"{layer}.tif"
-        if not p.exists():
-            raise HTTPException(404, f"{layer} is not available for {self.name}/{date}")
-        return p
-
-
-def create_app(data_root: Path, web_dir: Path | None = None) -> FastAPI:
-    root = Path(data_root)
-    app = FastAPI(title="Dancing with the SARs — NISAR app", docs_url="/api/docs")
-
-    @app.get("/api/nisar/aois")
-    def aois():
+    def aois(self) -> list:
         out = []
         for name, cfg in AOIS.items():
-            idx = AoiIndex(root, name)
-            has_summary = (idx.products_dir / "summary.json").exists()
+            stack_dir = self.root / name / "stack"
+            dated = _find_stack(stack_dir, cfg["track"])
+            has_summary = (self.root / name / "products" / "summary.json").exists()
             out.append({
-                "name": name, "bbox": list(cfg["bbox"]), "track": cfg["track"], "story": cfg["story"],
-                "stretch": cfg["stretch"], "dates": sorted(idx.dated_stack), "has_summary": has_summary,
+                "name": name,
+                "bbox": cfg["bbox"],
+                "track": cfg["track"],
+                "story": cfg["story"],
+                "stretch": cfg["stretch"],
+                "dates": [d for d, _ in dated],
+                "has_summary": has_summary,
             })
         return out
 
-    @app.get("/api/nisar/layers")
-    def layers():
-        return LEGENDS
+    def legends(self) -> dict:
+        return dict(LEGENDS)
 
-    @app.get("/api/nisar/mode")
-    def mode():
-        return {"gaps": MISSION_GAPS}
+    def mission_gaps(self) -> list:
+        return list(MISSION_GAPS)
 
-    @app.get("/api/nisar/{aoi}/summary")
-    def summary(aoi: str):
-        return AoiIndex(root, aoi).summary()
+    def availability(self, aoi: str) -> dict:
+        if aoi not in AOIS:
+            raise UnknownAoi(f"unknown AOI {aoi!r}")
+        cfg = AOIS[aoi]
+        stack_dir = self.root / aoi / "stack"
+        dated = [d for d, _ in _find_stack(stack_dir, cfg["track"])]
+        has_summary = (self.root / aoi / "products" / "summary.json").exists()
+        has_events = (self.root / aoi / "products" / "events.geojson").exists()
+        return {
+            "aoi": aoi,
+            "dataset_version": "legacy-unbundled",
+            "status": "ready" if has_summary else ("partial" if dated else "empty"),
+            "raw_dates": dated,
+            "analysis_dates": dated,
+            "comparison_groups": [],
+            "layers": {
+                "hh": {"per_date": True, "dates": dated, "reason": None if dated else "No data"},
+                "hv": {"per_date": True, "dates": dated, "reason": None if dated else "No data"},
+            },
+            "summary_available": has_summary,
+            "events_available": has_events,
+            "limitations": [],
+        }
 
-    @app.get("/api/nisar/{aoi}/events")
-    def events(aoi: str):
-        idx = AoiIndex(root, aoi)
-        p = idx.products_dir / "events.geojson"
+    def summary(self, aoi: str) -> dict:
+        if aoi not in AOIS:
+            raise UnknownAoi(f"unknown AOI {aoi!r}")
+        p = self.root / aoi / "products" / "summary.json"
         if not p.exists():
-            raise HTTPException(404, f"{aoi} has no events.geojson yet")
+            raise UnavailableProduct(f"{aoi} has not been built yet (no summary.json)")
         return json.loads(p.read_text())
 
-    @app.get("/api/nisar/{aoi}/events.geojson")
-    def events_download(aoi: str):
-        data = events(aoi)
-        return Response(json.dumps(data), media_type="application/geo+json",
-                         headers={"Content-Disposition": f'attachment; filename="{aoi}_events.geojson"'})
+    def events(self, aoi: str) -> dict:
+        if aoi not in AOIS:
+            raise UnknownAoi(f"unknown AOI {aoi!r}")
+        p = self.root / aoi / "products" / "events.geojson"
+        if not p.exists():
+            raise UnavailableProduct(f"{aoi} has no events.geojson yet")
+        return json.loads(p.read_text())
 
-    @app.get("/api/nisar/{aoi}/tiles/{layer}/{date}/{z}/{x}/{y}.png")
-    def tiles(aoi: str, layer: str, date: str, z: int, x: int, y: int):
-        if not (6 <= z <= 16):
-            raise HTTPException(404, "zoom out of range")
-        idx = AoiIndex(root, aoi)
-        path = idx.layer_path(layer, date)
-        try:
-            with Reader(str(path)) as r:
-                img = r.tile(x, y, z)
-        except TileOutsideBounds:
-            return Response(status_code=204)
-        rgb, alpha = style_render(layer, img.data.astype(np.float32 if LAYERS[layer]["kind"] == "gray" else np.uint8))
-        png = rt_render(rgb, alpha, img_format="PNG")
-        return Response(png, media_type="image/png")
+    def raster(self, aoi: str, layer: str, date: Optional[str] = None) -> RasterAsset:
+        if aoi not in AOIS:
+            raise UnknownAoi(f"unknown AOI {aoi!r}")
+        if layer not in LAYERS:
+            raise UnavailableProduct(f"unknown layer {layer!r}; known: {sorted(LAYERS)}")
 
-    @app.get("/api/nisar/{aoi}/series")
-    def series(aoi: str, lon: float, lat: float):
-        idx = AoiIndex(root, aoi)
-        dates = sorted(idx.dated_stack)
+        cfg = AOIS[aoi]
+        spec = LAYERS[layer]
+        stack_dir = self.root / aoi / "stack"
+        products_dir = self.root / aoi / "products"
+        dated = dict(_find_stack(stack_dir, cfg["track"]))
+
+        if layer in ("hh", "hv"):
+            if not date or date not in dated:
+                raise UnavailableProduct(f"no stack COG for {aoi} on {date!r}")
+            return RasterAsset(
+                path=dated[date],
+                band=1 if layer == "hh" else 2,
+                kind="gray",
+                encoding="gamma0_db_float32",
+                nodata=float("nan"),
+            )
+
+        p = (products_dir / f"{layer}_{date}.tif") if spec["per_date"] else (products_dir / f"{layer}.tif")
+        if not p.exists():
+            raise UnavailableProduct(f"{layer} is not available for {aoi}/{date}")
+        return RasterAsset(
+            path=p,
+            band=1,
+            kind="categorical",
+            encoding="category_uint8",
+            nodata=0,
+        )
+
+    def series(self, aoi: str, lon: float, lat: float) -> dict:
+        if aoi not in AOIS:
+            raise UnknownAoi(f"unknown AOI {aoi!r}")
+        cfg = AOIS[aoi]
+        stack_dir = self.root / aoi / "stack"
+        dated = dict(_find_stack(stack_dir, cfg["track"]))
+        dates = sorted(dated)
         if not dates:
-            raise HTTPException(404, f"{aoi} has no ingested dates yet")
-        import rasterio
+            raise UnavailableProduct(f"{aoi} has no ingested dates yet")
+
         out_hh, out_hv = [], []
         found_any = False
         for d in dates:
-            with rasterio.open(idx.dated_stack[d]) as r:
-                tr = Transformer.from_crs("EPSG:4326", r.crs, always_xy=True)
+            with rasterio.open(dated[d]) as r:
+                tr = pyproj.Transformer.from_crs("EPSG:4326", r.crs, always_xy=True)
                 x, y = tr.transform(lon, lat)
                 row, col = r.index(x, y)
                 if not (0 <= row < r.height and 0 <= col < r.width):
@@ -145,17 +180,169 @@ def create_app(data_root: Path, web_dir: Path | None = None) -> FastAPI:
                 hv_val = float(r.read(2, window=((row, row + 1), (col, col + 1)))[0, 0])
                 out_hh.append(None if not np.isfinite(hh_val) else round(hh_val, 2))
                 out_hv.append(None if not np.isfinite(hv_val) else round(hv_val, 2))
+
         if not found_any:
-            raise HTTPException(404, "point outside AOI")
+            raise PointOutsideCoverage("point outside AOI")
         return {"dates": dates, "hh": out_hh, "hv": out_hv}
+
+
+def create_app(
+    data_root: Optional[Path | str] = None,
+    web_dir: Optional[Path | str] = None,
+    *,
+    provider: Optional[DatasetProvider] = None,
+) -> FastAPI:
+    """Create FastAPI application backed by a DatasetProvider."""
+    if provider is None:
+        if data_root is None:
+            raise ValueError("Either provider or data_root must be supplied")
+        root_path = Path(data_root)
+        if (root_path / "bundle.json").exists():
+            provider = BundleProvider.from_root(root_path)
+        else:
+            provider = LegacyDirectoryProvider(root_path)
+
+    app = FastAPI(title="Dancing with the SARs — NISAR app", docs_url="/api/docs")
+
+    @app.middleware("http")
+    async def add_dataset_headers(request, call_next):
+        response = await call_next(request)
+        try:
+            meta = provider.dataset()
+            if "dataset_version" in meta:
+                response.headers["X-Echo-Dataset-Version"] = str(meta["dataset_version"])
+            if "mode" in meta:
+                response.headers["X-Echo-Data-Mode"] = str(meta["mode"])
+        except Exception:
+            pass
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.get("/healthz")
+    def healthz():
+        return {"status": "ok"}
+
+    @app.get("/readyz")
+    def readyz():
+        meta = provider.dataset()
+        return {
+            "status": "ready",
+            "dataset_id": meta.get("dataset_id"),
+            "dataset_version": meta.get("dataset_version"),
+            "mode": meta.get("mode"),
+        }
+
+    @app.get("/api/nisar/dataset")
+    def dataset():
+        return provider.dataset()
+
+    @app.get("/api/nisar/aois")
+    def aois():
+        return provider.aois()
+
+    @app.get("/api/nisar/layers")
+    def layers():
+        return provider.legends()
+
+    @app.get("/api/nisar/mode")
+    def mode():
+        return {"gaps": provider.mission_gaps()}
+
+    @app.get("/api/nisar/{aoi}/availability")
+    def availability(aoi: str):
+        try:
+            return provider.availability(aoi)
+        except UnknownAoi:
+            raise HTTPException(404, f"unknown AOI {aoi!r}")
+
+    @app.get("/api/nisar/{aoi}/summary")
+    def summary(aoi: str):
+        try:
+            return provider.summary(aoi)
+        except UnknownAoi:
+            raise HTTPException(404, f"unknown AOI {aoi!r}")
+        except UnavailableProduct as e:
+            raise HTTPException(404, str(e))
+
+    @app.get("/api/nisar/{aoi}/events")
+    def events(aoi: str):
+        try:
+            return provider.events(aoi)
+        except UnknownAoi:
+            raise HTTPException(404, f"unknown AOI {aoi!r}")
+        except UnavailableProduct as e:
+            raise HTTPException(404, str(e))
+
+    @app.get("/api/nisar/{aoi}/events.geojson")
+    def events_download(aoi: str):
+        try:
+            data = provider.events(aoi)
+        except UnknownAoi:
+            raise HTTPException(404, f"unknown AOI {aoi!r}")
+        except UnavailableProduct as e:
+            raise HTTPException(404, str(e))
+        return Response(
+            json.dumps(data),
+            media_type="application/geo+json",
+            headers={"Content-Disposition": f'attachment; filename="{aoi}_events.geojson"'}
+        )
+
+    @app.get("/api/nisar/{aoi}/tiles/{layer}/{date}/{z}/{x}/{y}.png")
+    def tiles(aoi: str, layer: str, date: str, z: int, x: int, y: int):
+        if layer not in LAYERS:
+            raise HTTPException(404, f"unknown layer {layer!r}; known: {sorted(LAYERS)}")
+        if not (6 <= z <= 16):
+            raise HTTPException(404, "zoom out of range")
+        max_tile = 1 << z
+        if not (0 <= x < max_tile and 0 <= y < max_tile):
+            raise HTTPException(422, "tile coordinates out of bounds")
+
+        try:
+            asset = provider.raster(aoi, layer, date)
+        except UnknownAoi:
+            raise HTTPException(404, f"unknown AOI {aoi!r}")
+        except UnavailableProduct as e:
+            raise HTTPException(404, str(e))
+
+        try:
+            with Reader(str(asset.path)) as r:
+                img = r.tile(x, y, z, indexes=asset.band)
+        except TileOutsideBounds:
+            return Response(status_code=204)
+        except Exception as e:
+            raise HTTPException(500, f"tile rendering error: {e}")
+
+        data_slice = img.data[0] if img.data.ndim == 3 else img.data
+        kind_type = np.float32 if asset.kind == "gray" else np.uint8
+        rgb, alpha = style_render(layer, data_slice.astype(kind_type), mask=img.mask)
+        png = rt_render(rgb, alpha, img_format="PNG")
+        return Response(png, media_type="image/png")
+
+    @app.get("/api/nisar/{aoi}/series")
+    def series(aoi: str, lon: float, lat: float):
+        if not (math.isfinite(lon) and math.isfinite(lat)):
+            raise HTTPException(422, "coordinates must be finite numbers")
+        try:
+            return provider.series(aoi, lon, lat)
+        except UnknownAoi:
+            raise HTTPException(404, f"unknown AOI {aoi!r}")
+        except PointOutsideCoverage:
+            raise HTTPException(404, "point outside AOI")
+        except UnavailableProduct as e:
+            raise HTTPException(404, str(e))
 
     @app.get("/api/nisar/{aoi}/series.csv")
     def series_csv(aoi: str, lon: float, lat: float):
         s = series(aoi, lon, lat)
-        lines = ["date,hh_db,hv_db"] + [f"{d},{h if h is not None else ''},{v if v is not None else ''}"
-                                        for d, h, v in zip(s["dates"], s["hh"], s["hv"])]
-        return Response("\n".join(lines), media_type="text/csv",
-                         headers={"Content-Disposition": f'attachment; filename="{aoi}_{lon}_{lat}.csv"'})
+        lines = ["date,hh_db,hv_db"] + [
+            f"{d},{h if h is not None else ''},{v if v is not None else ''}"
+            for d, h, v in zip(s["dates"], s["hh"], s["hv"])
+        ]
+        return Response(
+            "\n".join(lines),
+            media_type="text/csv",
+            headers={"Content-Disposition": f'attachment; filename="{aoi}_{lon}_{lat}.csv"'}
+        )
 
     if web_dir is not None and Path(web_dir).is_dir():
         app.mount("/", StaticFiles(directory=str(web_dir), html=True), name="web")
