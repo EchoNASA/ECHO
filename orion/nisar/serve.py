@@ -46,10 +46,10 @@ def create_serving_app():
 
 
 # ASGI application instance for uvicorn (e.g. uvicorn orion.nisar.serve:app)
+# Set ECHO_LAZY_SERVE=1 to import this module without constructing the app
+# (e.g. for import-graph checks). Any other startup path lets a bad bundle
+# or mode mismatch raise and crash the process rather than silently serving
+# app=None over a corrupt bundle.
 app = None
 if os.environ.get("ECHO_LAZY_SERVE") != "1":
-    try:
-        app = create_serving_app()
-    except Exception:
-        # Allow importing module in testing environments without bundle present
-        pass
+    app = create_serving_app()

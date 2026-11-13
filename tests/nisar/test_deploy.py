@@ -1,6 +1,8 @@
 # Generated with AI assistance (Codex) — reviewed by Person B
 """Deployment contract checks over the generated bundle and serving app."""
 import json
+import os
+
 import pytest
 from fastapi import HTTPException
 
@@ -8,6 +10,13 @@ from orion.nisar.bundle import Bundle
 from orion.nisar.providers import DemoProvider
 from orion.nisar.api import create_app
 from scripts.nisar_make_demo import make_demo
+
+# orion.nisar.serve eagerly builds its module-level `app` on first import
+# unless opted out; avoid that side effect running against whatever
+# ECHO_BUNDLE_ROOT/ECHO_DATA_MODE happen to be set when this module is
+# first imported (e.g. when this file runs standalone, not after
+# test_serve.py).
+os.environ.setdefault("ECHO_LAZY_SERVE", "1")
 
 
 @pytest.fixture
