@@ -1,0 +1,41 @@
+# Generated with AI assistance (Codex) — reviewed by Person B
+FROM python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    ECHO_DATA_MODE=demo \
+    ECHO_BUNDLE_ROOT=/opt/echo/data/echo-demo-v1 \
+    ECHO_WEB_DIR=/opt/echo/web \
+    PORT=7860
+
+WORKDIR /opt/echo
+COPY requirements-deploy.txt /opt/echo/requirements-deploy.txt
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libexpat1 \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir -r requirements-deploy.txt
+
+# Explicit serving dependency allowlist; do not copy the processing tree or raw data.
+COPY orion/__init__.py /opt/echo/orion/__init__.py
+COPY orion/config.py /opt/echo/orion/config.py
+COPY orion/nisar/__init__.py /opt/echo/orion/nisar/__init__.py
+COPY orion/nisar/api.py /opt/echo/orion/nisar/api.py
+COPY orion/nisar/bundle.py /opt/echo/orion/nisar/bundle.py
+COPY orion/nisar/config.py /opt/echo/orion/nisar/config.py
+COPY orion/nisar/contracts.py /opt/echo/orion/nisar/contracts.py
+COPY orion/nisar/moves.py /opt/echo/orion/nisar/moves.py
+COPY orion/nisar/providers.py /opt/echo/orion/nisar/providers.py
+COPY orion/nisar/serve.py /opt/echo/orion/nisar/serve.py
+COPY orion/nisar/style.py /opt/echo/orion/nisar/style.py
+COPY scripts/nisar_make_demo.py /opt/echo/scripts/nisar_make_demo.py
+COPY web/ /opt/echo/web/
+
+# Data is generated offline at image-build time; serving does not contact NASA.
+RUN python scripts/nisar_make_demo.py --output-root "$ECHO_BUNDLE_ROOT" --seed 20261114 \
+    && useradd --system --uid 10001 --create-home echo \
+    && chown -R echo:echo /opt/echo
+
+USER 10001:10001
+EXPOSE 7860
+CMD ["sh", "-c", "exec uvicorn orion.nisar.serve:app --host 0.0.0.0 --port ${PORT:-7860}"]

@@ -1,0 +1,26 @@
+# Generated with AI assistance (Codex) — reviewed by Person B
+.git
+.gitignore
+.netrc
+**/.netrc
+.env
+.env.*
+*.cookie
+cookies*
+*.h5
+*.SAFE
+*.SAFE.zip
+data/
+*.tif
+*.tiff
+*.cog
+models/
+deploy/
+*.log
+*.sqlite
+*.sqlite3
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
