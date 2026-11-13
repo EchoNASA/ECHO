@@ -76,9 +76,34 @@ Branch: `work/nepal-data-backend`. Own processing and backend tests; do not edit
   `--data-root` (or the `data_root` positional arg to `create_app`) pointed at the unzipped folder instead of
   `data/nisar`.
 
+## Task 4 — D4 done: wire WorldCover into the explainer, rebuild
+- WorldCover fetch finished (2582 s / 43 min via the parallel downloader, 69.4 MB at
+  `data/nisar/nepal_gandak/context/worldcover.tif`, aligned to the stack grid).
+- `build.py` now looks up each event's lon/lat centroid in that raster (inverse-transformed back into the
+  grid's pixel space) and passes the real class into `Evidence.worldcover`, instead of the hardcoded `None`.
+  Nodata (class 0) and off-raster lookups both map to `None`, same as "no layer at all". Added
+  `test_worldcover_is_wired_into_event_explanations` (engineers an HH-up/HV-flat event over a synthetic
+  shrubland raster and asserts `explanation.driver == "flooded vegetation"` actually appears) so this can't
+  silently regress back to always-None. 62/62 tests pass.
+- Rebuilt the real Gandak cohort: `reason` no longer mentions a missing WorldCover layer. Driver counts
+  over the real events are no longer 100% "uncertain": `uncertain` 9606, **flooded vegetation 8917**,
+  harvest 574, crop growth 499, biomass loss 463. Spot-checked one flooded-vegetation event: HH +3.8 dB /
+  HV +1.4 dB over real shrubland, confidence 0.6, mechanism and "can't tell" caveat both present and
+  correctly worded. `events.geojson` now 33.0 MB (was 31.6 MB pre-WorldCover; same event count, same sizes,
+  only the explanation payload changed).
+- All D1-D5 backend tasks from context.md are now done for the Gandak AOI on its one scientifically
+  compatible 4-date cohort. Remaining known limitations, not bugs: only 4 of the needed 6 observations exist
+  for Dance Card (the other 6 downloaded dates are geometrically/radiometrically incompatible, documented in
+  Task 1's inventory above); `water_before`/`water_after`/`coh`/`ls_diff` are never set in build.py so the
+  flooding/water-receding/surface-disturbance explainer rules can never fire from the real pipeline yet
+  (only the land-cover-only rules can) — a real follow-up, not something to silently fake.
+
 ## Next task
-D4 (finish wiring `Evidence.worldcover` once the real raster lands) is the only item left open from the
-original D1-D5 list.
+None of D1-D5 remain open. A natural follow-up (not requested yet) would be computing per-date water masks
+across all 10 downloaded dates even though only 4 are compatible for Dance Card/change-detection, since
+water extent alone doesn't require cross-date grid alignment the way dB-change and temporal classification
+do — but that would need build() to support mixed-grid single-date products, which it currently doesn't and
+wasn't asked to.
 
 ## AI usage
 | Session | Tool | Work | Review |

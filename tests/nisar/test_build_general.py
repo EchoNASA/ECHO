@@ -110,6 +110,32 @@ def test_config_change_invalidates_cache(tmp_path, two_date_stack, monkeypatch):
     assert first.summary["provenance"]["cache_key"] != second.summary["provenance"]["cache_key"]
 
 
+def test_worldcover_is_wired_into_event_explanations(tmp_path, two_date_stack):
+    """Evidence.worldcover must stop being hardcoded None: an HH rise with flat HV, over WorldCover shrubland
+    (class 20, in FV_CLASSES), is exactly the flooded-vegetation signature explain.py fires a confident rule
+    for -- this only passes if build() actually looks the per-event pixel up in the fetched WorldCover raster."""
+    dates, paths = two_date_stack
+    with rasterio.open(paths[1]) as r:
+        profile = r.profile
+        hh, hv = r.read(1), r.read(2)
+    with rasterio.open(paths[1], "w", **profile) as dst:
+        dst.write(np.stack([hh + 5.0, hv]))  # HH up 5 dB, HV unchanged -> flooded-vegetation evidence
+
+    with rasterio.open(paths[0]) as r:
+        wc_profile = {"driver": "GTiff", "dtype": "uint8", "count": 1, "height": r.height, "width": r.width,
+                      "crs": r.crs, "transform": r.transform, "nodata": 0}
+    wc_path = tmp_path / "test_aoi" / "context" / "worldcover.tif"
+    wc_path.parent.mkdir(parents=True, exist_ok=True)
+    with rasterio.open(wc_path, "w", **wc_profile) as dst:
+        dst.write(np.full((wc_profile["height"], wc_profile["width"]), 20, np.uint8)[None])  # shrubland everywhere
+
+    result = build("test_aoi", data_root=tmp_path)
+    events = json.loads((result.out_dir / "events.geojson").read_text())
+    assert events["features"], "expected at least one change event from the engineered 5 dB HH rise"
+    drivers = {f["properties"]["explanation"]["driver"] for f in events["features"]}
+    assert "flooded vegetation" in drivers
+
+
 def test_mixed_catalogue_modes_are_rejected(tmp_path, two_date_stack, monkeypatch):
     import orion.nisar.config as cfg
     dates, _ = two_date_stack

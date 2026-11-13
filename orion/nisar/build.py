@@ -16,6 +16,7 @@ from pathlib import Path
 
 import numpy as np
 import rasterio
+from pyproj import Transformer
 
 from orion.nisar.change import change_class, db_change, events as change_events
 from orion.nisar.config import CHANGE_DB, MIN_OBS_MOVE, MISSION_GAPS, aoi as get_aoi, data_root as default_data_root
@@ -160,6 +161,22 @@ def build(aoi_name, data_root=None, selected_dates=None):
             worldcover = r.read(1)
     else:
         reason_parts.append("no WorldCover layer: event explanations skip land-cover-dependent rules")
+    to_grid = Transformer.from_crs("EPSG:4326", crs, always_xy=True) if worldcover is not None else None
+    inv_transform = ~transform
+
+    def _worldcover_at(lon, lat):
+        """Look up the WorldCover class at an event's lon/lat centroid, on the same grid as hh/hv (reprojected
+        there by context.fetch_worldcover) — None if there's no layer, the point falls outside it, or the
+        pixel is nodata (class 0, not a real ESA WorldCover code)."""
+        if worldcover is None:
+            return None
+        x, y = to_grid.transform(lon, lat)
+        col, row = inv_transform * (x, y)
+        row, col = int(row), int(col)
+        if not (0 <= row < worldcover.shape[0] and 0 <= col < worldcover.shape[1]):
+            return None
+        val = int(worldcover[row, col])
+        return val or None
 
     for i in range(len(dates) - 1):
         d_hh = db_change(hh[i], hh[i + 1])
@@ -168,7 +185,8 @@ def build(aoi_name, data_root=None, selected_dates=None):
         feats = change_events(cls, d_hh, d_hv, transform, epsg)
         for f in feats:
             f["properties"]["date_a"], f["properties"]["date_b"] = dates[i], dates[i + 1]
-            ev = Evidence(d_hh=f["properties"]["d_hh"], d_hv=f["properties"]["d_hv"], worldcover=None)
+            wc = _worldcover_at(f["properties"]["cx"], f["properties"]["cy"])
+            ev = Evidence(d_hh=f["properties"]["d_hh"], d_hv=f["properties"]["d_hv"], worldcover=wc)
             x = explain(ev)
             f["properties"]["explanation"] = {
                 "driver": x.driver, "mechanism": x.mechanism, "confidence": x.confidence,
