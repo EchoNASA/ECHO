@@ -71,7 +71,9 @@ tests/nisar/test_config.py test_reader.py test_stack.py test_registry.py test_bu
 
 **Files:**
 - Create: `orion/nisar/__init__.py` (empty), `orion/nisar/config.py`, `tests/conftest.py`, `tests/nisar/__init__.py`,
-  `tests/nisar/test_config.py`
+  `tests/nisar/test_config.py`, `docs/lanes/{a,b,c,d}.md` (empty lane notes, plan 06 §6)
+- **Parallel-run addition (plan 06 §3):** `config.py` also gets every constant used in Phases 2–5 in this same task, so
+  no other lane ever edits it; after this task only lane E changes `config.py`.
 - Modify: `pyproject.toml` (add `h5py>=3.11`, `asf_search>=8.0`, `earthaccess>=0.12`), `.gitignore` (`data/` is already
   ignored; add `.netrc`, `*.h5`, `deploy/`; the packs reach the Space via Git LFS from a separate Space repo or the HF
   Dataset fallback — never un-ignore `data/` in this repo). `orion/config.py family()` needs **no change**: it already returns the sensor

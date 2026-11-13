@@ -38,17 +38,18 @@ pytest. `orion/nisar/` imports no torch / open_clip / faiss / sklearn at module 
 
 | # | Plan | Delivers | Requirements | Owner |
 |---|---|---|---|---|
-| 1 | `2026-11-13-sars-01-foundation-ingest.md` | `orion/nisar/` scaffold + config, `nisar_scenes` table, socket-guarded tests, GCOV/GUNW reader (L + S), AOI grid + per-date COGs, registry, **disk budget**, ASF fetch (window read → download-extract-delete fallback), context layers (incl. **population**, stretch C-band), CLI | R1, R2, R5, R6 | P1 (agentic) |
-| 2 | `2026-11-13-sars-02-change-analytics.md` | stack reader, water + flooded vegetation, **people exposed**, frequency, dB change, season stats, events, block-wise `build`, **display `pack` + `prune`** | R3, R5, R12 | P1 (agentic) |
-| 3 | `2026-11-13-sars-03-api-ui.md` | NISAR app (whitelisted paths, packs only) in ORION's UI look with only Dance + Story tabs; Dance: layers, real-date slider, swipe, **Reality Check** (cloudy optical vs radar), chart, dashboard with exposure, **GeoJSON/CSV downloads**; Story tab | R4, R10, R13, R14 | P2 (agentic) |
-| 4 | `2026-11-13-sars-04-novelty.md` | N1 **Canopy Peeler** wavelength slider (S ↔ L fade/swipe + difference; stretch C → S → L ladder), N2 Dance Card, N3 driver explainer with abstention, N4 sonification (**Play Earth's Melody**) | R5, R7, R8, R13 | P4 + P3 (+ P2 UI) |
-| 5 | `2026-11-13-sars-05-validate-deploy-submit.md` | agreement vs OPERA DSWx-S1, findings, NISAR-app Docker deploy, security checklist, docs, submission | R9, R11, R12, R15 | P2 + P6 (+ P5) |
+| 1 | `2026-11-13-sars-01-foundation-ingest.md` | `orion/nisar/` scaffold + config, `nisar_scenes` table, socket-guarded tests, GCOV/GUNW reader (L + S), AOI grid + per-date COGs, registry, **disk budget**, ASF fetch (window read → download-extract-delete fallback), context layers (incl. **population**, stretch C-band), CLI | R1, R2, R5, R6 | lane A (Claude) + E; 1.7 lane D |
+| 2 | `2026-11-13-sars-02-change-analytics.md` | stack reader, water + flooded vegetation, **people exposed**, frequency, dB change, season stats, events, block-wise `build`, **display `pack` + `prune`** | R3, R5, R12 | lane A (Claude) + lane C (pure modules) |
+| 3 | `2026-11-13-sars-03-api-ui.md` | NISAR app (whitelisted paths, packs only) in ORION's UI look with only Dance + Story tabs; Dance: layers, real-date slider, swipe, **Reality Check** (cloudy optical vs radar), chart, dashboard with exposure, **GeoJSON/CSV downloads**; Story tab | R4, R10, R13, R14 | lane B (pi) |
+| 4 | `2026-11-13-sars-04-novelty.md` | N1 **Canopy Peeler** wavelength slider (S ↔ L fade/swipe + difference; stretch C → S → L ladder), N2 Dance Card, N3 driver explainer with abstention, N4 sonification (**Play Earth's Melody**) | R5, R7, R8, R13 | lane C (pi) + lane B UI + lane D (sonify); E wiring |
+| 5 | `2026-11-13-sars-05-validate-deploy-submit.md` | agreement vs OPERA DSWx-S1, findings, NISAR-app Docker deploy, security checklist, docs, submission | R9, R11, R12, R15 | lane C (5.1, 5.2) + lane B (5.3) + humans (5.4) |
+| 6 | `2026-11-13-sars-06-parallel-execution.md` | **How to run phases 1–5 in parallel**: lanes A–E, file ownership, task → lane → model, waves and merge windows, herdr/pi commands, prompts | — | lane E (orchestrator) |
 
 Stretches live inside the phase plans (C → S → L ladder, `nepal_langtang` ice, rhythm/other ideas only via the gate).
 ORION's old optical/semantic-search features are out of scope.
 
-Parallelism: Phase 3 starts once Phase 1 Task 3 exists (its tests use synthetic COGs). Phase 4 N2/N3 start on
-synthetic series right after Phase 2 Task 1 defines `Stack`.
+Parallelism: see plan 06 — four coding lanes (A Claude subagents, B/C/D pi agents) plus integrator E, merge windows
+at H4, H8, H12, then every 6 h; stable app on Nepal at H12. Rules for every agent: `AGENTS.md`.
 
 ## Study areas (from the 2026-11-13 coverage + preview checks; the H3 gate confirms)
 
