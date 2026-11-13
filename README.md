@@ -39,4 +39,4 @@ NISAR data needs a free [Earthdata Login](https://urs.earthdata.nasa.gov/) in `~
 
 Builds on ORION (earlier team project; only its generic helpers and UI look are reused). Data: NASA/JPL & ISRO NISAR
 (ASF DAAC, ISRO Bhoonidhi), OPERA, ESA WorldCover, Copernicus Sentinel-2, GHSL. Planning documents were drafted with AI
-assistance (Claude, GPT); see `docs/research/decisions.md` (SI-log).
+assistance (Claude, GPT); usage is logged privately for the submission's SI field.

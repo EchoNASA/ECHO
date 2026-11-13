@@ -14,8 +14,9 @@ env/
 models/
 *.part
 
-# Secrets and raw NISAR granules (never commit)
+# Secrets, private AI usage log and raw NISAR granules (never commit)
 .netrc
+docs/research/ai_usage_log.md
 *.h5
 deploy/
 

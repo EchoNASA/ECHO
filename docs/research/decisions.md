@@ -100,9 +100,6 @@ What radar can't tell us here (R13):
 | # | Done | Numbers | Decision |
 |---|---|---|---|
 
-## SI-log (for the submission's "Use of Super Intelligence" field)
+## AI usage log
 
-| When | Tool | Used for | Files / outputs |
-|---|---|---|---|
-| 2026-11-13 | Claude Code | Research summary, data availability checks, plan documents (`plan.md`, `docs/superpowers/**`) | planning docs only |
-| 2026-11-13 | pi (GPT) | GitHub survey, NISAR coverage counts, rules lookup | `docs/nisar_coverage_2026-11-13.md`, `docs/spaceapps_rules_2026.md` |
+Kept privately in `docs/research/ai_usage_log.md` (git-ignored). Every teammate adds a row whenever an AI tool is used.

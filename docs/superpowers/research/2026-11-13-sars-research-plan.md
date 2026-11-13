@@ -23,7 +23,7 @@ read thresholds and choices from it (*[R-decision]* items).
 - Nothing is built before Sat Nov 14 (H0). Tonight is reading only.
 - *"SI should not be used to come up with your idea of how to solve the challenge."* → **The team generates and
   chooses ideas itself.** AI (Claude, GPT/pi, Gemini) may be used for lookups, summarising papers, checking facts and
-  writing code later — not for proposing or picking the idea. Log every AI use in `decisions.md` §SI-log for the
+  writing code later — not for proposing or picking the idea. Log every AI use in `docs/research/ai_usage_log.md` (git-ignored) for the
   submission's SI field.
 - `plan.md` §5 (N1–N4, Reality Check, people exposed) was AI-drafted background. Treat it like any other prior-art input: the team brainstorms
   **first** (Step 2 below, without looking at it), then compares.
@@ -242,4 +242,4 @@ done with NISAR? What makes our numbers believable (validation)?
 - Stand-ups: H3 (gate), H8, H12, H18, H24, H30 — 10 minutes, each person: done / next / blocked.
 - Research → build hand-off is a **number or a sentence in `decisions.md`**, never "we discussed it". P1/P2 only
   change config values that appear there.
-- Small lookups can be delegated to pi (GPT) in the herdr pane; log the use in §SI-log.
+- Small lookups can be delegated to pi (GPT) in the herdr pane; log the use in `docs/research/ai_usage_log.md`.
