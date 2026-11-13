@@ -998,8 +998,15 @@ function renderStory() {
         'aria-label': `HH radar of ${titleCase(aoi.name)} on ${fmtDate(thumbDate)}` })) svg.setAttribute(k, String(v));
       for (const tl of t.tiles) {
         const img = document.createElementNS(SVGNS, 'image');
-        for (const [k, v] of Object.entries({ x: tl.px, y: tl.py, width: 256.6, height: 256.6, preserveAspectRatio: 'none',
-          href: `${BASE}/${encodeURIComponent(aoi.name)}/tiles/hh/${encodeURIComponent(thumbDate)}/${t.z}/${tl.x}/${tl.y}.png` })) img.setAttribute(k, String(v));
+        for (const [k, v] of Object.entries({ x: tl.px, y: tl.py, width: 256.6, height: 256.6, preserveAspectRatio: 'none' }))
+          img.setAttribute(k, String(v));
+        // Deferred to idle time: these Story-card thumbnails fetch real tiles for every AOI on every load
+        // (Dance tab or not), and setting href immediately competed with the active Dance view's own
+        // preloadDates() for the same tile-serving backend, slowing its "LOADING PASSES" indicator by
+        // several seconds. Idle-deferring lets the actively-viewed AOI's tiles win the race instead.
+        const href = `${BASE}/${encodeURIComponent(aoi.name)}/tiles/hh/${encodeURIComponent(thumbDate)}/${t.z}/${tl.x}/${tl.y}.png`;
+        const setHref = () => img.setAttribute('href', href);
+        if (window.requestIdleCallback) requestIdleCallback(setHref, { timeout: 2000 }); else setTimeout(setHref, 300);
         svg.append(img);
       }
       thumb.append(svg, h('span', { class: 'lbl mono' }, `HH · ${fmtDate(thumbDate)}`));
