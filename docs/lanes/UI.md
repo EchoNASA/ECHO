@@ -1,53 +1,85 @@
-# UI Lane Notes (Person A)
+# Lane UI — Laptop 2 (frontend)
 
-Status: **Implemented and verified — frontend provenance, availability integration, and summary-gate removal complete.**
+Branch: `work/nepal-ui`. Design source: Claude Design canvas "ECHO — Dancing with the SARs" (Nord palette; Dance desktop/compare/evidence, mobile, Story, components, states).
 
-Branch: `work/prototype-api`
+## Status
 
-## Implemented Deliverables
+### U1 — raw exploration without a summary: done
+- HH/HV tiles, date navigation, playback and spot series work when `/summary` returns 404.
+- Derived layers (water, flooded vegetation, change, yearly move) are disabled ("N/A") until a summary exists; the findings panel shows the "still processing" state with dashes, never zeros.
 
-1. **Persistent Demo Banner & Provenance (`web/index.html`, `web/style.css`, `web/nisar.js`)**:
-   - Added `#demo-banner` with `role="alert"` and persistent amber styling.
-   - Bootstraps `GET /api/nisar/dataset`:
-     - If `mode === 'demo'` or `synthetic === true`, displays the amber demo banner: `"DEMO — Synthetic radar-like data. Not NASA observations."` and shows dataset version/id in topbar status.
-     - If `mode === 'real'`, hides the demo banner, shows `dataset_version`, and provides provenance context.
-     - If the `/dataset` request fails or is unreachable, sets status to `"Unknown dataset provenance — verify connection"` (never silently falls back to demo mode or assumes real data).
-     - Custom map attribution reflects `"Synthetic demonstration"` in demo mode.
+### U2 — Dance redesign: done
+- Full-bleed map with HUD (layer code, track, selected date, cursor coordinates, scale bar).
+- Left panel: study-area picker, track line, story line, pass badges, layer groups "follows timeline" / "ignores timeline", legend with "What does this mean?", outline switch. Collapses to a rail when a spot chart opens.
+- Right panel: peak open water (estimate), water-per-pass chart with gaps, region/pass tiles, yearly-move breakdown, change-between-passes bars, GeoJSON download; region list; evidence card (proposed driver, mechanism, 12-day window, area estimate, mean ΔHH/ΔHV, heuristic confidence meter, "Because… · MEASURED", "What radar can't tell us", Compare dates).
+- Timeline dock: prev/play/next, speed (1×/2×/½×), pass counter, real-time-spaced ticks, mission and revisit gaps hatched with reason, measured water silhouette, playhead, compare window.
+- Compare: swipe handle (drag + keyboard slider), side labels, right-side layer + real-pass date chips, swap/close, "between passes" readout with the N-day-window caveat.
+- States: loading, processing, layer missing for a date (toast with "Show HH" / "Next pass"), outside data (orange pin + toast), no regions, single pass (play/compare disabled with reason), network error banner + retry, sample-data badge/banner/watermark (`?fixture` or `?sample`).
+- Keyboard: Space play/pause, ←/→ step, C compare, Esc closes cards. Help popover in the top bar.
+- Mobile (≤760px): top chips (area, layer), FABs (compare, outlines, recenter), bottom sheet with Findings / Layers / Regions tabs, docked timeline.
 
-2. **Decoupled Summary Gating (`web/nisar.js`)**:
-   - Removed the architectural blocker where raw map rendering, date slider playback, and click-a-pixel series were gated on `state.summary`.
-   - Raw HH and HV layers now load, compare via swipe, and animate across UTC acquisition dates even when `summary.json` is absent (404).
-   - Point backscatter sampling (`/series?lon=&lat=`) works for all ingested dates regardless of summary processing status.
-   - Degraded states in dashboard and events panels:
-     - Missing summary: displays notice that surface change analysis has not yet been processed while raw radar data remains fully active.
-     - Missing events: displays notice that change polygons have not yet been generated.
+### U3 — Story: done within current scope
+- Hero, "How to read this" key (measured / reported / hypothesis), one chapter per AOI with passes, "Coming later" for AOIs without passes.
+- Chapter thumbnail is a mosaic of real HH tiles framed on the AOI bbox.
+- Guided steps (before / peak water / after) and MEASURED claims are derived from `summary.water_km2` and `n_events` only.
+- The AOI `story` line is shown as "CONTEXT" (it mixes reported and imaged facts and has no source link). No HYPOTHESIS lines are shown: the API has none.
 
-3. **Capability & Availability Integration (`web/nisar.js`)**:
-   - Queries `GET /api/nisar/{aoi}/availability` per study area before layer selection.
-   - Disables unavailable layers in the layer and compare-layer `<select>` elements and displays the backend reason in the option label and tooltip.
-   - Prevents issuing repeated 404 tile requests for unavailable layers.
+### U4 — testing
+- `node --test web/nisar-ui.test.cjs`: 12 passed (5 existing + 7 new helper tests).
+- Note: `node --test web/` (directory form) fails on Node 25.2 even on the untouched baseline; run the file path.
+- `grep -n innerHTML web/common.js web/nisar.js web/chart.js`: no matches.
+- Headless Chrome against a local fixture API (synthetic tiles, contract per context.md §6), 1440×900 and 375×812: all flows above exercised, zero runtime exceptions, no dialogs from literal `<img onerror>` / `<b>` test strings, no horizontal overflow. This is a layout/interaction check, not scientific or real-raster validation.
+- Real-data integration check: pending Laptop 1's Gandak sample bundle.
 
-4. **Dynamic AOI Viewport (`web/nisar.js`)**:
-   - Removed hardcoded camera coordinates (`[84.2, 27.3], zoom: 7`).
-   - Automatically fits the MapLibre map viewport to `aoi.bbox` (`[west, south, east, north]`).
+## Design elements intentionally not implemented (no data source)
+- "Peak reported 27 Sep" marker on the timeline and REPORTED claims with source links — no reported-event field in the API.
+- Hypothesis lines in Story chapters.
+- "N/5 checks" confidence wording — the API gives a 0–1 heuristic score; shown as a 5-segment meter plus the number.
+- Acquisition time of day in the HUD.
+- "Cached at hh:mm" in the offline banner — the app has no cache; the banner says nothing is cached.
+- Inter / JetBrains Mono are used if installed locally; otherwise system UI and monospace fonts (no CDN).
 
-5. **Chart & Export Enhancements (`web/chart.js`, `web/nisar.js`)**:
-   - Chart supports multi-cohort warnings when observations span multiple comparison groups.
-   - Exports (`series.csv`, `events.geojson`) link directly to backend attachment routes and include mode/version tags.
-   - Story cards display `"Fictional demo scenario"` badge in synthetic demo mode.
+## Requests to Laptop 1 (backend)
+1. **Nord tile colours** (`orion/nisar/style.py`, `LEGENDS` and `_CATEGORY_COLOURS`). The frontend legends use the API stops, so map tiles and legends stay consistent either way; this is only for visual match with the design:
+   - water `#5E81AC`; flooded vegetation `#A3BE8C`; change brighter `#D08770`, darker `#5E81AC`;
+   - moves: steady `#4C566A`, pulse `#88C0D0`, step `#BF616A`, cycle `#A3BE8C`, irregular `#B48EAD`.
+   **Done** (API lane, 2026-11-14): applied verbatim in `orion/nisar/style.py`; updated
+   `tests/nisar/test_style.py::test_categorical_colour`'s pinned RGB tuple to match. Full backend
+   suite re-verified green (99 passed) and a freshly generated demo bundle renders with the new
+   palette.
+2. Optional, needs joint approval: a per-AOI `reported` field (date, text, source URL) to drive the "REPORTED" claims and the timeline marker in the design.
 
-6. **Safety & Security Compliance (Rule 8)**:
-   - Verified zero occurrences of `innerHTML` in active scripts (`web/common.js`, `web/nisar.js`, `web/chart.js`).
-   - All DOM updates use safe text nodes via `common.js: h()` and `textContent`.
-   - Zero remote CDN dependencies; all assets remain offline-capable.
+## Integration fix (API lane, 2026-11-14): this redesign never called `/dataset` or `/availability`
 
-## Verification Results
+This branch's `nisar.js` (`start()`/`selectArea()`) never fetched `GET /api/nisar/dataset` or
+`GET /api/nisar/{aoi}/availability`. Two consequences that violated plan sections 4.2/4.3/7(U2,U3):
 
-- Frontend tests: **5 passed** (`node --test web/nisar-ui.test.cjs`)
-- Zero `innerHTML` audit: **Clean** (`git grep -n "innerHTML" web/common.js web/nisar.js web/chart.js` returned zero matches).
-- No Python, Docker, or dependency lock files modified.
+1. **No persistent demo disclosure was possible against a real deployment.** The only banner in
+   this branch is `#sample-banner`, gated on the `?fixture`/`?sample` query string and set to
+   auto-hide after 8s via `setTimeout`. Against an actual `DemoProvider` bundle served without
+   that query param, nothing would disclose synthetic data at all — and even with it, the plan is
+   explicit that the disclosure must never auto-hide ("Never remove for a screenshot intended to
+   show demo results").
+2. **Derived-layer availability was inferred from `!!state.summary` alone**, not from the
+   catalogue's per-layer reasons (`water`/`fv` can be ready before a summary exists; `moves` needs
+   "fewer than six eligible observations" surfaced as a reason, not a generic "processing" label).
 
-## AI Usage
-
-- Generated with AI assistance (Antigravity) — reviewed by Person A (UI lane)
-- Files modified/added: `web/index.html`, `web/style.css`, `web/common.js`, `web/chart.js`, `web/nisar.js`, `web/nisar-ui.test.cjs`, `docs/lanes/UI.md`
+Fixed, additively, without touching this branch's redesign itself:
+- `web/nisar.js`: added `applyDataset()`/`applyDatasetUnknown()`, called from `start()` against
+  `GET /api/nisar/dataset`; added `layerAvailability()` reading
+  `GET /api/nisar/{aoi}/availability` (fetched independently of summary inside `selectArea()`),
+  falling back to the old summary-presence heuristic only while availability hasn't loaded yet or
+  failed to load.
+- `web/index.html`/`web/style.css`: new persistent `#demo-banner` (amber, Nord `--n13`) and
+  `#dataset-badge` in the topbar, both living in a new `#banner-stack` flex container so
+  net/demo/sample banners can stack without overlapping (`--banner-offset` CSS var, measured in
+  JS via `syncBannerOffset()`, replaces the old single-banner-height `with-banner` class hack).
+- `web/nisar-ui.test.cjs`: 3 new tests — dataset bootstrap + non-auto-hiding banner, availability
+  used for layer gating, banner markup present and distinct from the dev sample banner.
+- Verified live: generated a real demo bundle (`scripts/nisar_make_demo.py`), served it through
+  `orion.nisar.serve:app`, and confirmed `GET /dataset`/`GET /{aoi}/availability` respond with the
+  expected shape and that `nisar.js`/`index.html` reference the new wiring as served. No headless
+  browser was available in this environment to screenshot the rendered banner — flagging that as
+  unverified visually, pending a real browser check before merge.
+- Full suites green: `uv run pytest tests/nisar -m "not slow" -q` → 99 passed;
+  `node --test web/` → 18 passed (15 from this branch + 3 new).

@@ -20,29 +20,29 @@ LEGENDS = {
     "hv": {"title": "HV backscatter", "units": "dB", "stops": [[-32, "#000000", "dark"], [-12, "#ffffff", "bright"]],
            "explain": "Cross-polarized return, mostly from scattering inside vegetation canopies. Brighter means "
                       "more leaf/branch volume."},
-    "water": {"title": "Open water", "units": "", "stops": [[1, "#1f6feb", "water"]],
+    "water": {"title": "Open water", "units": "", "stops": [[1, "#5E81AC", "water"]],
               "explain": "Smooth open water reflects the radar away like a mirror, so it looks very dark in HH; "
                          "this layer marks those pixels."},
-    "fv": {"title": "Flooded vegetation", "units": "", "stops": [[1, "#2ea043", "flooded vegetation"]],
+    "fv": {"title": "Flooded vegetation", "units": "", "stops": [[1, "#A3BE8C", "flooded vegetation"]],
            "explain": "Water under plants creates a double bounce (water -> stem -> radar), making HH much "
                       "brighter than in the dry season even though it still looks like forest from above."},
-    "change": {"title": "HH change", "units": "", "stops": [[1, "#d29922", "brighter"], [2, "#1f6feb", "darker"]],
+    "change": {"title": "HH change", "units": "", "stops": [[1, "#D08770", "brighter"], [2, "#5E81AC", "darker"]],
                "explain": "Amber = the surface got brighter between the two dates (often new water under "
                           "vegetation, or a drier/rougher surface). Blue = it got darker (often new open water)."},
     "moves": {"title": "Dance Card: yearly move", "units": "",
-              "stops": [[1, "#8b949e", "steady"], [2, "#1f6feb", "pulse"], [3, "#d73a49", "step"],
-                        [4, "#2ea043", "cycle"], [5, "#a371f7", "irregular"]],
+              "stops": [[1, "#4C566A", "steady"], [2, "#88C0D0", "pulse"], [3, "#BF616A", "step"],
+                        [4, "#A3BE8C", "cycle"], [5, "#B48EAD", "irregular"]],
               "explain": "How this pixel's whole year behaved: steady (little change), pulse (rose and fell back, "
                          "like a flood), step (changed once and stayed changed, like debris or clearing), cycle "
                          "(rose then fell on a crop-like schedule), or irregular (none of the above)."},
 }
 
 _CATEGORY_COLOURS = {
-    "water": {1: (0x1f, 0x6f, 0xeb)},
-    "fv": {1: (0x2e, 0xa0, 0x43)},
-    "change": {1: (0xd2, 0x99, 0x22), 2: (0x1f, 0x6f, 0xeb)},
+    "water": {1: (0x5E, 0x81, 0xAC)},
+    "fv": {1: (0xA3, 0xBE, 0x8C)},
+    "change": {1: (0xD0, 0x87, 0x70), 2: (0x5E, 0x81, 0xAC)},
     "moves": {i: tuple(int(c[j:j + 2], 16) for j in (1, 3, 5)) for i, c in enumerate(
-        ["#000000", "#8b949e", "#1f6feb", "#d73a49", "#2ea043", "#a371f7"]) if i > 0},
+        ["#000000", "#4C566A", "#88C0D0", "#BF616A", "#A3BE8C", "#B48EAD"]) if i > 0},
 }
 
 

@@ -19,7 +19,7 @@ def test_render_nodata_transparent():
 
 def test_categorical_colour():
     rgb, _ = render("water", np.array([[[1]]], np.uint8))
-    assert rgb[:, 0, 0].tolist() == [0x1f, 0x6f, 0xeb]
+    assert rgb[:, 0, 0].tolist() == [0x5E, 0x81, 0xAC]
 
 
 def test_every_layer_has_legend():

@@ -1,85 +1,230 @@
-<!-- Generated with AI assistance (pi/GPT) — reviewed by lane B / pending human review -->
+<!-- Generated with AI assistance (Claude Code) — reviewed by lane UI / pending human review -->
 <!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ORION · Dancing with the SARs</title>
+<title>ECHO · Dancing with the SARs</title>
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <link rel="stylesheet" href="style.css">
 </head>
-<body class="nisar-app">
-<header class="glass-panel topbar">
-  <strong class="brand mono">ORION</strong>
-  <nav role="tablist" aria-label="Screens">
+<body class="nisar-app" data-screen-active="dance" data-sheet="findings">
+<header class="topbar">
+  <div class="brand">
+    <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><circle cx="6" cy="22" r="2.4" fill="#88C0D0"/><path d="M6 14.5a7.5 7.5 0 0 1 7.5 7.5" fill="none" stroke="#88C0D0" stroke-width="1.8" stroke-linecap="round"/><path d="M6 9a13 13 0 0 1 13 13" fill="none" stroke="#88C0D0" stroke-opacity=".7" stroke-width="1.8" stroke-linecap="round"/><path d="M6 3.5A18.5 18.5 0 0 1 24.5 22" fill="none" stroke="#88C0D0" stroke-opacity=".4" stroke-width="1.8" stroke-linecap="round"/></svg>
+    <div class="brand-text"><span class="brand-name">ECHO</span><span class="mono brand-sub">DANCING WITH THE SARS</span></div>
+  </div>
+  <nav class="tabs" role="tablist" aria-label="Screens">
     <button role="tab" data-tab="dance" aria-selected="true">Dance</button>
     <button role="tab" data-tab="story" aria-selected="false">Story</button>
   </nav>
-  <span class="mono dim app-subtitle">Dancing with the SARs</span>
-  <span id="app-status" class="status mono" role="status">Connecting to local data…</span>
+  <div class="spacer"></div>
+  <span id="sample-badge" class="badge b-demo" hidden title="Numbers on this screen come from test fixtures, not measurements">● Sample data</span>
+  <span id="dataset-badge" class="badge" hidden></span>
+  <div id="app-status" role="status" class="mono link-status"><span class="dot" aria-hidden="true"></span><span id="app-status-text">CONNECTING…</span></div>
+  <button id="help" class="ibtn help-btn" type="button" aria-label="Keyboard shortcuts and help" aria-expanded="false" aria-controls="help-pop"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6"/><path d="M12 17h.01"/></svg></button>
+  <div id="help-pop" class="glass help-pop" hidden>
+    <div class="eyebrow">Keyboard</div>
+    <ul class="mono"><li><kbd>Space</kbd> play / pause</li><li><kbd>←</kbd> <kbd>→</kbd> previous / next pass</li><li><kbd>C</kbd> compare two dates</li><li><kbd>Esc</kbd> close a card</li></ul>
+    <p>Dates are real satellite passes. A change happened somewhere between two passes. Areas are estimates; colours show proposed causes, not confirmed ones.</p>
+  </div>
 </header>
-<div id="demo-banner" class="demo-banner" role="alert" hidden>
-  <strong class="mono">DEMO</strong> — Synthetic radar-like data. Not NASA observations.
+<div id="banner-stack" class="banner-stack">
+  <div id="net-banner" class="net-banner" role="alert" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#BF616A" stroke-width="2.2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5h.01"/></svg><div><strong>Can’t reach the data server.</strong> <span id="net-detail" class="dim"></span><div><button id="net-retry" class="btn" type="button">Retry</button></div></div></div>
+  <!-- Driven by GET /api/nisar/dataset (mode/synthetic). Persistent: never auto-hidden, unlike #sample-banner below which is a dev-only ?fixture/?sample aid. -->
+  <div id="demo-banner" class="demo-banner" role="alert" hidden><span id="demo-banner-text"></span></div>
+  <div id="sample-banner" class="sample-banner" hidden><span class="badge b-demo">● Sample data</span><span>Numbers are illustrative, not measurements.</span></div>
 </div>
+
 <main class="nisar-main">
-  <section data-screen="dance" aria-label="Dance">
-    <div class="dance-layout">
-      <aside class="glass-panel dance-controls" aria-label="Radar controls">
-        <h1>Watch the surface change</h1>
-        <p class="dim">Real radar observations. Different brightness does not, by itself, establish a cause.</p>
-        <label class="stack">Study area <select id="aoi" aria-label="Study area"></select></label>
-        <p id="track-info" class="mono dim"></p>
-        <label class="stack">Map layer <select id="layer" aria-label="Map layer"></select></label>
-        <div id="legend" aria-label="Selected layer legend"></div>
-        <fieldset class="compare-controls">
-          <legend>Compare · right side</legend>
-          <label class="stack">Layer <select id="compare-layer" aria-label="Comparison layer"></select></label>
-          <label class="stack">Date <select id="compare-date" aria-label="Comparison date"></select></label>
-          <label><input id="compare-enabled" type="checkbox" checked> Enable swipe comparison</label>
-        </fieldset>
-        <button id="refresh" type="button">Refresh processing status</button>
-        <p id="area-status" class="status" role="status"></p>
-      </aside>
-      <div class="dance-center">
-        <div class="glass-panel time-panel">
-          <div class="row"><button id="play" type="button" disabled>Play</button><strong id="selected-date" class="mono">No dates loaded</strong><span class="dim">UTC acquisition dates</span></div>
-          <div id="date-track" class="date-track" aria-label="Acquisition timeline"></div>
-          <input id="date-slider" type="range" min="0" max="1" value="0" disabled aria-label="Acquisition date">
-          <div class="time-endpoints mono"><span id="date-first"></span><span id="date-last"></span></div>
-          <ul id="gap-notes" class="gap-notes"></ul>
-        </div>
-        <div id="map-stage" class="map-stage glass-panel" role="region" aria-label="Interactive radar comparison map">
-          <div id="dance-map" class="radar-map"></div>
-          <div id="compare-map" class="radar-map compare-map" aria-hidden="true"></div>
-          <span id="map-label" class="map-label map-label-left mono"></span>
-          <span id="compare-label" class="map-label map-label-right mono"></span>
-          <div id="swipe-line" class="swipe-line" aria-hidden="true"></div>
-          <label class="swipe-control">Swipe divider<input id="swipe" type="range" min="0" max="100" value="50" aria-label="Before/after divider position"></label>
-          <p id="map-status" class="map-notice" role="status"></p>
-        </div>
-        <div class="glass-panel spot-panel">
-          <h2>Explore a location</h2>
-          <p id="spot-status" class="status" role="status">Click the map to inspect HH / HV radar returns.</p>
-          <svg id="series-chart" class="series-chart" aria-label="Radar time series"></svg>
-          <a id="spot-csv" hidden>Download this spot (CSV)</a>
-          <p class="dim fine-print">Backscatter is measured in dB. Gaps are missing observations, not interpolated measurements.</p>
-        </div>
+  <section data-screen="dance" aria-label="Dance" class="dance">
+    <div id="map-stage" class="map-stage" role="region" aria-label="Interactive radar map">
+      <div id="dance-map" class="radar-map"></div>
+      <div id="compare-map" class="radar-map compare-map" aria-hidden="true" hidden></div>
+      <div id="sample-mark" class="mono sample-mark" aria-hidden="true" hidden>SAMPLE</div>
+      <div class="hud" aria-hidden="true">
+        <i class="crop tl"></i><i class="crop tr"></i><i class="crop bl"></i><i class="crop br"></i>
+        <div id="hud-code" class="mono hud-code"></div>
+        <div class="mono hud-date"><span id="hud-rec" class="rec"></span><span id="hud-date"></span></div>
+        <div id="hud-cursor" class="mono hud-cursor"></div>
+        <div class="hud-scale"><div id="hud-scale-bar" class="scale-bar"></div><span id="hud-scale-label" class="mono"></span></div>
+        <div class="reticle"><i></i><i></i><i></i><i></i></div>
       </div>
-      <aside class="dance-results" aria-label="Area findings">
-        <div id="dashboard" class="glass-panel dashboard" aria-live="polite"></div>
-        <div class="glass-panel event-panel">
-          <h2>Candidate changes</h2>
-          <label><input id="show-events" type="checkbox" checked> Show change-region outlines</label>
-          <p class="dim fine-print">Colours identify proposed drivers, not confirmed causes. Dashed outlines mean uncertain.</p>
-          <div id="driver-legend" class="driver-legend"></div>
-          <div id="event-detail"><p class="dim">Click a coloured region for evidence and limitations.</p></div>
-        </div>
-      </aside>
+      <div id="swipe" class="swipe" hidden>
+        <div class="swipe-line"></div>
+        <button id="swipe-handle" class="swipe-handle" type="button" role="slider" aria-label="Comparison divider" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"><svg width="22" height="14" viewBox="0 0 22 14" fill="currentColor" aria-hidden="true"><path d="M7 1L1 7l6 6zM15 1l6 6-6 6z"/></svg></button>
+        <div id="map-label" class="mono side-label side-left"></div>
+        <div id="compare-label" class="mono side-label side-right"></div>
+      </div>
+      <div id="map-loading" class="map-loading" role="status" hidden><div class="mono">LOADING PASSES</div><div class="bar"><span></span></div><div id="map-loading-text" class="mono dim"></div></div>
+      <div id="map-na" class="map-na hatch" hidden><span id="map-na-text" class="mono map-na-text" role="status"></span></div>
+      <div id="map-toast" class="toast" role="status" hidden></div>
     </div>
+
+    <div class="m-chips">
+      <label class="glass chip-area"><span id="m-area-dot" class="dot" aria-hidden="true"></span><span id="m-area-name" class="chip-name">Study area</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#D8DEE9" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg><select id="m-aoi" class="overlay-select" aria-label="Study area"></select></label>
+      <button id="m-layer" class="glass chip-layer" type="button" aria-label="Map layer"><span id="m-layer-sw" class="sw"></span><span id="m-layer-code" class="mono"></span></button>
+    </div>
+    <div class="m-fabs">
+      <button id="m-compare" class="glass fab" type="button" aria-label="Compare two dates" aria-pressed="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 2v20"/></svg></button>
+      <button id="m-outlines" class="glass fab" type="button" aria-label="Change outlines" aria-pressed="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 2" aria-hidden="true"><path d="M5 6l7-3 7 4-1 10-8 4-6-6z"/></svg></button>
+      <button id="m-recenter" class="glass fab" type="button" aria-label="Recenter on area"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="7"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
+    </div>
+    <div id="m-hint" class="mono m-hint"></div>
+
+    <nav id="rail" class="glass rail" aria-label="Panels" hidden>
+      <button class="ibtn" type="button" data-open-left aria-label="Open study area panel"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg></button>
+      <button class="ibtn" type="button" data-open-left aria-label="Open layers panel"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5 9-5zM3 13l9 5 9-5"/></svg></button>
+      <button class="ibtn" type="button" data-open-left aria-label="Open legend"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="5" width="5" height="5" rx="1"/><rect x="4" y="14" width="5" height="5" rx="1"/><path d="M13 7.5h7M13 16.5h7"/></svg></button>
+      <span class="rail-sep"></span>
+      <button id="rail-outlines" class="ibtn" type="button" aria-pressed="true" aria-label="Change outlines"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 2" aria-hidden="true"><path d="M5 6l7-3 7 4-1 10-8 4-6-6z"/></svg></button>
+    </nav>
+
+    <div class="m-sheet-tabs glass" role="tablist" aria-label="Sheet sections">
+      <button id="sheet-handle" class="sheet-handle" type="button" aria-label="Expand sheet" aria-expanded="false"><span></span></button>
+      <div class="m-peak" id="m-peak"></div>
+      <div class="seg">
+        <button role="tab" data-sheet-tab="findings" aria-selected="true">Findings</button>
+        <button role="tab" data-sheet-tab="layers" aria-selected="false">Layers</button>
+        <button role="tab" data-sheet-tab="regions" aria-selected="false" id="sheet-regions-tab">Regions</button>
+      </div>
+    </div>
+
+    <aside id="left-panel" class="glass panel panel-left" aria-label="Area and layers">
+      <div class="panel-head">
+        <div class="row-between"><span class="eyebrow">Study area</span><span class="row-gap"><span id="area-badge" class="badge"></span><button id="collapse-left" class="ibtn sm desk-only" type="button" aria-label="Collapse panel"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button></span></div>
+        <label class="area-picker">
+          <span class="area-text"><span id="area-name" class="area-name">—</span><span id="track-info" class="mono area-track"></span></span>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#D8DEE9" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+          <select id="aoi" class="overlay-select" aria-label="Study area"></select>
+        </label>
+        <p id="area-story" class="area-story"></p>
+        <div id="area-badges" class="badges"></div>
+      </div>
+      <div class="panel-body">
+        <div class="row-between group-head"><span class="eyebrow">Map layer</span><span class="mono fine">follows timeline</span></div>
+        <div id="pass-layers" class="layer-list"></div>
+        <div class="row-between group-head"><span class="eyebrow">Whole period</span><span class="mono fine warn">ignores timeline</span></div>
+        <div id="period-layers" class="layer-list"></div>
+        <div id="legend" class="legend" aria-label="Selected layer legend"></div>
+      </div>
+      <div class="panel-foot row-between">
+        <span>Change outlines<span id="outlines-note" class="mono fine outlines-note"></span></span>
+        <button id="show-events" class="switch" type="button" aria-pressed="true" aria-label="Show change region outlines"><span></span></button>
+      </div>
+    </aside>
+
+    <aside id="right-panel" class="glass panel panel-right" aria-label="Findings">
+      <div id="findings-view" class="view">
+        <div class="panel-top row-between"><span id="findings-title" class="eyebrow">Findings</span><button id="refresh" class="ibtn sm" type="button" aria-label="Re-check processing status"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button></div>
+        <div id="dashboard" class="view-body" aria-live="polite"></div>
+      </div>
+      <div id="regions-view" class="view" hidden>
+        <div class="panel-top row-between"><button class="back-link" type="button" data-back>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>Findings</button><span class="eyebrow">Candidate changes</span></div>
+        <div id="regions-body" class="view-body"></div>
+      </div>
+      <div id="evidence-view" class="view" hidden>
+        <div class="panel-top ev-head"><button class="back-link" type="button" data-back>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>Findings</button><span class="spacer"></span><span id="ev-index" class="mono fine"></span>
+          <button id="ev-prev" class="ibtn xs" type="button" aria-label="Previous region"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
+          <button id="ev-next" class="ibtn xs" type="button" aria-label="Next region"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button></div>
+        <div id="event-detail" class="view-body"></div>
+      </div>
+    </aside>
+
+    <aside id="compare-card-left" class="glass compare-card compare-card-left" aria-label="Left side of comparison" hidden>
+      <div class="row-between"><span class="eyebrow"><span class="c8">◀</span> Left side</span></div>
+      <div class="field"><span>Layer</span><div id="compare-left-layer" class="left-layer"></div></div>
+      <div id="compare-left-legend" class="compare-legend"></div>
+      <div>
+        <div class="row-between"><span class="field-label">Date</span><span id="compare-left-date" class="mono fine c8"></span></div>
+      </div>
+    </aside>
+    <aside id="compare-card" class="glass compare-card" aria-label="Right side of comparison" hidden>
+      <div class="row-between"><span class="eyebrow">Right side <span class="c9">▶</span></span><span class="row-gap">
+        <button id="compare-swap" class="ibtn sm" type="button" aria-label="Swap left and right"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M7 7h13l-4-4M17 17H4l4 4"/></svg></button>
+        <button id="compare-close" class="ibtn sm" type="button" aria-label="Close comparison"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></span></div>
+      <label class="field"><span>Layer</span><select id="compare-layer" class="sel" aria-label="Comparison layer"></select></label>
+      <div id="compare-legend" class="compare-legend"></div>
+      <div>
+        <div class="row-between"><span class="field-label">Date · real passes only</span><span id="compare-date-text" class="mono fine c9"></span></div>
+        <div id="compare-dates" class="date-chips" role="group" aria-label="Right side date"></div>
+        <div class="mono fine chips-note">◀ L outlined · R filled</div>
+      </div>
+    </aside>
+    <div id="between" class="glass between" role="status" hidden></div>
+
+    <section id="spot-panel" class="glass spot-panel" aria-label="Spot time series" hidden>
+      <div class="spot-head">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#ECEFF4" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="1.5" fill="#ECEFF4"/></svg>
+        <div class="spot-title"><div>Spot brightness over time</div><div id="spot-status" class="mono fine" role="status"></div></div>
+        <div class="spot-key"><span><svg width="26" height="10" aria-hidden="true"><path d="M1 5H25" stroke="#88C0D0" stroke-width="2"/><circle cx="13" cy="5" r="3" fill="#88C0D0"/></svg>HH</span><span><svg width="26" height="10" aria-hidden="true"><path d="M1 5H25" stroke="#A3BE8C" stroke-width="2" stroke-dasharray="4 3"/><rect x="10" y="2" width="6" height="6" transform="rotate(45 13 5)" fill="#A3BE8C"/></svg>HV</span></div>
+        <a id="spot-csv" class="btn sm" hidden><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>CSV</a>
+        <button id="spot-close" class="ibtn sm" type="button" aria-label="Close spot chart"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+      <svg id="series-chart" class="series-chart" aria-label="Radar time series"></svg>
+      <p class="fine dim">Backscatter in dB. Gaps are missing observations, not interpolated measurements.</p>
+    </section>
+
+    <div id="map-hint" class="mono map-hint">CLICK AN OUTLINE FOR EVIDENCE · CLICK GROUND FOR A SPOT CHART</div>
+
+    <section class="glass timeline" aria-label="Timeline">
+      <div class="tl-controls">
+        <button id="prev" class="ibtn" type="button" aria-label="Previous pass"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18 5v14l-10-7zM6 5h2v14H6z"/></svg></button>
+        <button id="play" class="play" type="button" aria-label="Play through passes" disabled><svg class="i-play" width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"/></svg><svg class="i-pause" width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg></button>
+        <button id="next" class="ibtn" type="button" aria-label="Next pass"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 5v14l10-7zM16 5h2v14h-2z"/></svg></button>
+        <button id="speed" class="mono speed desk-only" type="button" aria-label="Playback speed 1x">1×</button>
+      </div>
+      <div class="tl-pass">
+        <span id="pass-no" class="eyebrow"></span>
+        <span id="selected-date" class="mono tl-date" role="status" aria-live="polite">No dates loaded</span>
+        <span id="pass-water" class="mono fine"></span>
+      </div>
+      <div id="date-track" class="date-track" aria-label="Acquisition timeline"></div>
+      <div class="tl-side desk-only">
+        <button id="compare-open" class="btn" type="button" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 2v20"/></svg>Compare</button>
+        <span class="mono fine">SPACE play · ←/→ step · C compare</span>
+      </div>
+    </section>
   </section>
-  <section data-screen="story" aria-label="Story" hidden>
-    <div class="glass-panel story-intro"><h1>Follow the observations</h1><p>Choose a study area to explore the radar evidence. Findings are estimates; a story is not proof of a cause.</p></div>
-    <div id="story-cards" class="story-cards"></div>
+
+  <section data-screen="story" aria-label="Story" class="story" hidden>
+    <div class="story-inner">
+      <section class="hero">
+        <div class="hero-l"><div class="eyebrow c8">NISAR · L-band radar · NASA–ISRO</div><h1>Follow the<br>observations.</h1></div>
+        <div class="hero-r"><p>Cameras need sunlight and clear skies. Radar brings its own light. NISAR sends microwave pulses through cloud, rain and night, and listens for the echo. When the ground changes, the echo changes.</p>
+          <div class="row-gap"><button id="story-cta" class="btn btn-p lg" type="button" hidden></button><a href="#key" class="btn lg">How to read this</a></div></div>
+      </section>
+      <figure class="hero-fig">
+        <svg viewBox="0 0 1200 340" preserveAspectRatio="xMidYMid slice" width="100%" height="100%" role="img" aria-label="Illustration: on the left, cloud hides the valley; on the right, radar shows the river and flood water through the cloud">
+          <defs>
+            <filter id="sar" x="0" y="0" width="1" height="1" filterUnits="objectBoundingBox" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency="0.006 0.01" numOctaves="5" seed="11" result="t"/><feColorMatrix in="t" type="matrix" values="0.45 0.45 0.45 0 -0.18  0.45 0.45 0.45 0 -0.18  0.45 0.45 0.45 0 -0.18  0 0 0 0 1" result="g"/><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="1" seed="4" result="s"/><feColorMatrix in="s" type="matrix" values="0.55 0.55 0.55 0 0.05  0.55 0.55 0.55 0 0.05  0.55 0.55 0.55 0 0.05  0 0 0 0 1" result="sg"/><feBlend in="g" in2="sg" mode="multiply"/></filter>
+            <filter id="cloud" x="0" y="0" width="1" height="1" filterUnits="objectBoundingBox" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency="0.004 0.007" numOctaves="4" seed="21" result="c"/><feColorMatrix in="c" type="matrix" values="0 0 0 0 0.92  0 0 0 0 0.94  0 0 0 0 0.96  1.6 0 0 0 -0.35"/></filter>
+            <clipPath id="leftHalf"><path d="M0,0 H560 L500,340 H0 Z"/></clipPath>
+          </defs>
+          <rect width="1200" height="340" filter="url(#sar)"/>
+          <path d="M300,-10 C360,60 420,90 520,120 S700,200 760,220 S960,300 1210,300" fill="none" stroke="#101216" stroke-width="16" stroke-linecap="round"/>
+          <path d="M560,110 C640,100 760,150 820,190 C880,230 980,250 1060,250 C1100,280 1000,320 900,320 C800,320 700,280 640,250 C580,220 520,170 560,110 Z" fill="#121418" opacity=".92"/>
+          <path d="M560,110 C640,100 760,150 820,190 C880,230 980,250 1060,250 C1100,280 1000,320 900,320 C800,320 700,280 640,250 C580,220 520,170 560,110 Z" fill="none" stroke="#5E81AC" stroke-width="2"/>
+          <g clip-path="url(#leftHalf)"><rect width="1200" height="340" fill="#4C566A"/><rect width="1200" height="340" filter="url(#cloud)"/></g>
+          <path d="M560,0 L500,340" stroke="#88C0D0" stroke-width="2"/><path d="M560,0 L500,340" stroke="#88C0D0" stroke-width="14" stroke-opacity=".15"/>
+        </svg>
+        <figcaption><span class="mono cap-cam">WHAT A CAMERA SEES · CLOUD</span><span class="mono dim">ILLUSTRATION, NOT DATA</span><span class="mono cap-radar">WHAT RADAR SEES · WATER IS DARK</span></figcaption>
+      </figure>
+      <section id="key" class="key">
+        <div class="key-head"><div><div class="eyebrow">How to read this story</div><h2>Three kinds of statement, never mixed</h2></div>
+          <p>Every sentence in a chapter wears one of these styles, so you always know what the radar showed and what is our reading of it.</p></div>
+        <div class="key-grid">
+          <div class="key-card c-meas"><span class="tag c8">● MEASURED</span><p>Brightness, dates and areas taken from NISAR passes. Solid frame.</p></div>
+          <div class="key-card c-ext"><span class="tag">↗ REPORTED</span><p>Reports from agencies and news, linked to their source. Neutral frame.</p></div>
+          <div class="key-card c-hyp"><span class="tag c15">? HYPOTHESIS</span><p>What we think explains the change. Could be wrong. Dashed frame.</p></div>
+        </div>
+      </section>
+      <div id="story-cards" class="chapters"></div>
+      <section id="story-later" class="later" hidden><div class="rule-head"><span class="eyebrow">Coming later</span><i></i></div><div id="later-cards" class="later-grid"></div></section>
+      <footer class="story-foot"><div>Radar: NISAR (NASA–ISRO), L-band SAR. Dates are real satellite passes; a change happened somewhere between two passes. Areas are estimates. Colours show proposed causes, not confirmed ones.</div><div class="mono">NASA SPACE APPS 2026 · DANCING WITH THE SARS</div></footer>
+    </div>
   </section>
 </main>
 <script src="vendor/maplibre-gl.js"></script>
