@@ -261,3 +261,11 @@ test('surface disturbance outline colour differs from the HH-change "brighter" c
   assert.doesNotMatch(src, /'surface disturbance': '#D08770'/);
   assert.match(src, /regionAt\(state\.regions, event\.lngLat\.lng, event\.lngLat\.lat\)/);
 });
+
+test('findings panel shows an area synthesis card fed by GET /{aoi}/synthesis with clickable clusters', () => {
+  const src = fs.readFileSync(path.join(root, 'nisar.js'), 'utf8');
+  assert.match(src, /nodes\.push\(synthesisCard\(\)\)/);
+  assert.match(src, /areaPath\('synthesis', aoi\)/);
+  assert.match(src, /onclick: \(\) => showCluster\(c\)/);
+  assert.match(src, /\['in', \['get', '_idx'\], \['literal', c\.region_idx/);
+});

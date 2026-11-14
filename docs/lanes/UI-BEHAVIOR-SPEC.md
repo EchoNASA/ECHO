@@ -64,6 +64,21 @@ Selecting a layer:
    (peak water, event count, yearly-move breakdown), not tied to whichever layer is currently selected. Only
    the Legend card is layer-specific.
 
+### Area synthesis (Findings panel)
+- Card **"Area synthesis"** under "Integrated findings" (`GET /api/nisar/{aoi}/synthesis`, `area_synthesis.py`):
+  every region ≥ 0.5 km² (Gandak: 449 of 22,400) gets the same full-season timeline as "How it unfolded"
+  (computed on rasters decimated to ≤1500 px, ~60 m for Gandak), then they are added up:
+  - area by outcome: short-lived flooding (water came and drained), water appeared and stayed, temporary change,
+    lasting change, too recent to judge — stacked bar + rows (km², count);
+  - how often the full timeline **questions / supports** the single-pair driver label;
+  - **neighbouring regions that changed together**: regions with the same outcome and change window whose outlines
+    lie within 1 km of each other. Clicking one zooms to it, highlights all its regions and opens the largest; a
+    flood cluster switches to Open water on its flood date, others to HH change, outlines on;
+  - MEASURED sentences for the totals and HYPOTHESIS sentences for the top clusters (always "Uncertain").
+- Gandak (real data): 378 km² short-lived flooding; top cluster = 8 neighbouring regions, 304 km², flooded
+  2026-09-28 and drained by 10-10 (the reported Sep 27 flood); the timeline questions 35 labels (300 km²).
+- First request per AOI computes it (~2 s Gandak), then it's cached in the server process.
+
 ### Change outlines toggle
 - Toggle switch below the legend (`#show-events` on desktop, `#m-outlines`/`#rail-outlines` on
   mobile/collapsed-rail — three different elements for three different layouts, same underlying state).

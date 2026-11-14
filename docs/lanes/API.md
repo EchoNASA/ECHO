@@ -104,3 +104,8 @@ Deploy lane's `test_demo.py`/`test_deploy.py`, +1 new fail-fast test). `node --t
   certainly dark lava/smooth ground caught by the water threshold — needs a science decision.
 - AI usage: Claude Opus 5.5 (Claude Code) — `region_story.py`, `test_region_story.py`, edits to `api.py`,
   `style.py`, `web/nisar.js`, `web/style.css`, tests — reviewed by API lane / pending human review.
+- `GET /api/nisar/{aoi}/synthesis` → `orion/nisar/area_synthesis.py` (new): all regions ≥ 0.5 km² (cap 1000) sampled
+  from decimated rasters (masks built once per grid: Gandak 38 s → 2.2 s), each run through `region_story.story`,
+  aggregated by outcome / onset window / label check, union-find clusters (same outcome + window, outlines within
+  1 km). New constants: `api.SYNTH_MIN_AREA_KM2`, `api.SYNTH_MAX_REGIONS`, `area_synthesis.SYNTH_MAX_DIM`,
+  `TOP_CLUSTERS`. AI usage: Claude Opus 5.5 (Claude Code) — `area_synthesis.py`, `test_area_synthesis.py`.

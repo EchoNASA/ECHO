@@ -105,3 +105,24 @@ def test_region_story_route(tmp_path, monkeypatch):
     assert {x["kind"] for x in s["statements"]} >= {"measured", "hypothesis"}
     assert c.get(f"/api/nisar/chg_aoi/regions/{n}/story").status_code == 404
     assert c.get("/api/nisar/nope/regions/0/story").status_code == 404
+
+
+def test_area_synthesis_route(tmp_path, monkeypatch):
+    import orion.nisar.config as cfg
+    monkeypatch.setitem(cfg.AOIS, "syn_aoi", {"bbox": (0, 0, 1, 1), "track": "001A_001", "exclude_dates": [],
+                                               "dry_ref": (), "display_res_m": 20, "stretch": False, "story": "t"})
+    dates = ["2026-06-01", "2026-06-13", "2026-06-25", "2026-07-07", "2026-07-19", "2026-07-31", "2026-08-12"]
+    for i, d in enumerate(dates):
+        hh = np.full((80, 80), -10.0, np.float32)
+        if i >= 3:
+            hh[5:45, 5:45] = -3.0  # 40x40 px at 20 m = 0.64 km2, above the 0.5 km2 synthesis floor
+        _write_stack(tmp_path / "syn_aoi" / "stack" / f"001A_001_{d.replace('-', '')}.tif", hh, hh - 8)
+    build("syn_aoi", data_root=tmp_path)
+    c = TestClient(create_app(tmp_path))
+    s = c.get("/api/nisar/syn_aoi/synthesis").json()
+    assert s["n_regions"] >= 1 and s["min_area_km2"] == 0.5
+    assert s["by_inference"][0]["key"] == "lasting"
+    assert s["by_onset"][0]["date_a"] == "2026-06-25" and s["by_onset"][0]["date_b"] == "2026-07-07"
+    assert s["clusters"] and s["clusters"][0]["region_idx"]
+    assert s["resolution_m"] > 0 and s["statements"]
+    assert c.get("/api/nisar/nope/synthesis").status_code == 404
