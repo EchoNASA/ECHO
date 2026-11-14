@@ -269,3 +269,13 @@ test('findings panel shows an area synthesis card fed by GET /{aoi}/synthesis wi
   assert.match(src, /onclick: \(\) => showCluster\(c\)/);
   assert.match(src, /\['in', \['get', '_idx'\], \['literal', c\.region_idx/);
 });
+
+test('decluttered panels: folds persist, outline click opens evidence only', () => {
+  const src = fs.readFileSync(path.join(root, 'nisar.js'), 'utf8');
+  assert.match(src, /function fold\(id, title, body, hint\)/);
+  assert.match(src, /state\.folds\.has\(id\)/);
+  assert.match(src, /if \(feature && pos >= 0\) \{ closeSpot\(\); showRegion\(pos\); return; \}/);
+  const dash = src.slice(src.indexOf('function renderDashboard'), src.indexOf('function savedConfirm'));
+  assert.ok(dash.indexOf("peakWater(s)") < dash.indexOf('synthesisCard()'), 'headline comes before the synthesis');
+  assert.match(dash, /fold\('narrative', 'Full written summary'/);
+});

@@ -543,3 +543,18 @@ button.tile:hover { border-color: rgba(136,192,208,.5); }
 .synth-cluster:hover, .synth-cluster:focus-visible { border-color: #88C0D0; }
 .synth-cluster i { margin-top: 3px; }
 .synth .claim { grid-template-columns: 1fr; gap: 4px; padding: 10px 12px; font-size: 12.5px; }
+.tiles.tiles-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.tiles.tiles-3 .tile { padding: 10px; }
+.tiles.tiles-3 .tile .v { font-size: 20px; }
+.fold { border: 1px solid var(--n3); border-radius: 12px; background: rgba(36,41,51,.35); }
+.fold > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary::after { content: '▸'; color: var(--n4); font-size: 11px; margin-left: 4px; transition: transform .15s; }
+.fold[open] > summary::after { transform: rotate(90deg); }
+.fold > summary .fine { margin-left: auto; }
+.fold > summary:hover .card-title { color: #88C0D0; }
+.fold > :not(summary) { padding: 0 12px 12px; }
+.fold-stack { display: flex; flex-direction: column; gap: 8px; }
+.synth .fold { background: transparent; }
+.synth .fold > :not(summary) { padding: 0 10px 10px; }
+.narrative-text { font-size: 13px; line-height: 1.55; }

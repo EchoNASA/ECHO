@@ -67,7 +67,7 @@ const state = {
   series: null, marker: null, timer: null, speed: 1, summaryCache: new Map(),
   layer: 'hh', date: null, outlines: false, comparing: false, compareLayer: 'hh', compareDate: null, swipe: 50,
   view: 'findings', toastKey: null, toastTimer: null,
-  loaded: new Set(), preloading: false, preloadTotal: 0, na: new Set(), labels: [], radarSeq: 0, ranges: {}, synth: {},
+  loaded: new Set(), preloading: false, preloadTotal: 0, na: new Set(), labels: [], radarSeq: 0, ranges: {}, synth: {}, folds: new Set(),
 };
 const areaPath = (suffix, aoi = state.aoi) => `${BASE}/${encodeURIComponent(aoi.name)}/${suffix}`;
 
@@ -517,10 +517,7 @@ async function initMaps() {
       pos = regionAt(state.regions, event.lngLat.lng, event.lngLat.lat);
       if (pos >= 0) feature = state.regions[pos].feature;
     }
-    if (feature) {
-      if (pos >= 0) showRegion(pos);
-      if (matchMedia('(max-width: 760px)').matches) return; // phone: an outline tap opens only the evidence sheet
-    }
+    if (feature && pos >= 0) { closeSpot(); showRegion(pos); return; } // the evidence panel has its own region timeline
     loadSpot(event.lngLat.lng, event.lngLat.lat, feature);
   });
   await Promise.all([state.map, state.compareMap].map(map => new Promise(resolve => map.once('load', resolve))));
@@ -644,8 +641,10 @@ function toggleEvents() {
   }
   const shown = hideUncertain ? significant.filter(r => driverOf(r.feature) !== 'uncertain').length : significant.length;
   $('outlines-note').textContent = none ? why
-    : shown < state.regions.length ? `Showing ${shown} of ${state.regions.length} — ≥${SIGNIFICANT_AREA_KM2} km²${hideUncertain ? ', explained drivers only' : ' only'}; most are speckle-sized`
+    : shown < state.regions.length ? `${fmt(shown, 0)} of ${fmt(state.regions.length, 0)} shown · ≥${SIGNIFICANT_AREA_KM2} km²${hideUncertain ? ', clear cause' : ''}`
     : '';
+  $('outlines-note').title = none || shown >= state.regions.length ? ''
+    : `Only regions of at least ${SIGNIFICANT_AREA_KM2} km²${hideUncertain ? ' with an identified cause' : ''} are outlined; most of the rest are speckle-sized. On the HH change layer, click any coloured pixel to open its region.`;
   updateRegionLabels();
 }
 function setOutlines(on) { state.outlines = on; toggleEvents(); }
@@ -759,6 +758,13 @@ function setView(view) {
   updateTimelineMarks();
 }
 document.querySelectorAll('[data-back]').forEach(el => el.addEventListener('click', () => { state.selected = -1; highlightRegion(); setView('findings'); }));
+/** Collapsible section whose open/closed state survives the frequent panel re-renders. */
+function fold(id, title, body, hint) {
+  const el = h('details', { class: 'fold', open: state.folds.has(id) },
+    h('summary', {}, h('span', { class: 'card-title' }, title), hint ? h('span', { class: 'mono fine' }, hint) : null), body);
+  el.addEventListener('toggle', () => { if (el.open) state.folds.add(id); else state.folds.delete(id); });
+  return el;
+}
 function tile(k, v, s, opts = {}) {
   const el = h(opts.onclick ? 'button' : 'div', { class: `tile${opts.pending ? ' pending' : ''}`, type: opts.onclick ? 'button' : null, onclick: opts.onclick || null },
     h('div', { class: 'k' }, k), h('div', { class: 'v' }, v), s ? h('div', { class: 's' }, s) : null);
@@ -794,9 +800,6 @@ function renderDashboard() {
     return;
   }
   const nodes = [];
-  if (s.reason) nodes.push(h('p', { class: 'status-line' }, s.reason));
-  if (s.narrative) nodes.push(h('div', { class: 'card-in narrative' }, h('div', { class: 'card-title' }, 'Integrated findings'), h('p', { style: 'margin-top:4px' }, s.narrative)));
-  nodes.push(synthesisCard());
   const peak = peakWater(s);
   if (peak) {
     nodes.push(h('div', {}, h('div', { class: 'peak-label' }, 'Peak open water'),
@@ -804,48 +807,51 @@ function renderDashboard() {
       h('div', { class: 'peak-sub' }, 'on ', h('span', { class: 'mono' }, fmtDate(peak.date)),
         peak.ratio ? [' · ', h('span', { class: 'mono' }, `${peak.ratio.toFixed(1)}×`), ` the ${fmtShort(peak.first)} level`] : null)));
     const svg = document.createElementNS(SVGNS, 'svg');
-    svg.setAttribute('id', 'water-chart'); svg.setAttribute('width', '100%'); svg.setAttribute('height', '104'); svg.style.display = 'block'; svg.style.marginTop = '6px';
+    svg.setAttribute('id', 'water-chart'); svg.setAttribute('width', '100%'); svg.setAttribute('height', '96'); svg.style.display = 'block'; svg.style.marginTop = '4px';
     const entries = waterEntries(s);
     svg.setAttribute('aria-label', `Estimated open water per pass, peaking at ${fmt(peak.value)} square kilometres on ${fmtDate(peak.date)}`);
     nodes.push(h('div', { class: 'card-in' }, h('div', { class: 'row-between' }, h('span', { class: 'card-title' }, 'Water area per pass'), h('span', { class: 'mono fine' }, 'km² · est.')), svg, monthsRow(entries[0][0], entries.at(-1)[0])));
     renderWaterChart(svg, entries, { gaps: allGaps(), currentDate: state.date });
   } else nodes.push(h('p', { class: 'status-line' }, 'Water estimates unavailable for this area.'));
 
-  const fv = Object.entries(s.fv_km2 || {}).filter(([, v]) => isNum(v));
-  if (fv.length) {
-    const [peakDate, peakFv] = fv.reduce((m, e) => e[1] > m[1] ? e : m);
-    nodes.push(h('div', { class: 'tiles' }, tile('Peak flooded vegetation', `${fmt(peakFv, 1)} km²`, `on ${fmtShort(peakDate)} · est.`)));
-  }
-
   const gaps = allGaps().filter(([a, b]) => dayNum(b) >= dayNum(state.dates[0] || a) && dayNum(a) <= dayNum(state.dates.at(-1) || b));
   const longest = gaps.reduce((m, [a, b]) => Math.max(m, daysBetween(a, b)), 0);
   const unc = state.regions.filter(r => driverOf(r.feature) === 'uncertain').length;
-  const evSub = state.eventsStatus === 'ok' ? (unc ? `${unc} uncertain` : 'none uncertain') : state.eventsStatus === 'loading' ? 'loading outlines' : 'outlines unavailable';
-  nodes.push(h('div', { class: 'tiles' },
-    tile('Candidate change regions', isNum(s.n_events) ? String(s.n_events) : '—', evSub, { onclick: () => setView('regions') }),
-    tile('Passes used', String(state.dates.length), gaps.length ? `${gaps.length} gap${gaps.length > 1 ? 's' : ''} · ${longest} days` : 'no gaps')));
+  const evSub = state.eventsStatus === 'ok' ? (unc ? `${fmt(unc, 0)} uncertain` : 'none uncertain') : state.eventsStatus === 'loading' ? 'loading outlines' : 'outlines unavailable';
+  const fv = Object.entries(s.fv_km2 || {}).filter(([, v]) => isNum(v));
+  const fvPeak = fv.length ? fv.reduce((m, e) => e[1] > m[1] ? e : m) : null;
+  nodes.push(h('div', { class: `tiles${fvPeak ? ' tiles-3' : ''}` },
+    tile('Change regions', isNum(s.n_events) ? fmt(s.n_events, 0) : '—', evSub, { onclick: () => setView('regions') }),
+    tile('Passes', String(state.dates.length), gaps.length ? `${gaps.length} gap${gaps.length > 1 ? 's' : ''} · ${longest} d` : 'no gaps'),
+    fvPeak ? tile('Flooded veg.', `${fmt(fvPeak[1], 0)} km²`, `peak ${fmtShort(fvPeak[0])} · est.`) : null));
+
+  nodes.push(synthesisCard());
+
+  if (s.narrative) nodes.push(fold('narrative', 'Full written summary', h('p', { class: 'narrative-text' }, s.narrative)));
 
   const stops = state.layers.moves?.stops || [];
   const colorOf = name => safeColor(stops.find(st => st[2] === name)?.[1] || '#4C566A');
   const moves = Object.entries(s.moves_pct || {}).filter(([, v]) => isNum(v) && v > 0);
-  const movesBox = h('div', {}, h('div', { class: 'row-between' }, h('span', { class: 'card-title' }, 'Yearly move · share of area'), h('span', { class: 'badge b-est' }, 'Estimate')));
   if (moves.length) {
     const bar = h('div', { class: 'stack-bar', role: 'img', 'aria-label': moves.map(([k, v]) => `${k} ${fmt(v)} percent`).join(', ') });
     for (const [k, v] of moves) { const seg = h('span', {}); seg.style.width = `${v}%`; seg.style.background = colorOf(k); bar.append(seg); }
-    movesBox.append(bar, h('div', { class: 'move-rows' }, moves.map(([k, v]) => h('div', { class: 'move-row' }, moveIcon(k, colorOf(k)), h('span', { class: 'name' }, k), h('span', { class: 'hint' }, MOVE_INFO[k]?.hint || ''), h('span', { class: 'mono' }, `${fmt(v)}%`)))));
-  } else movesBox.append(h('p', { class: 'status-line', style: 'margin-top:8px' }, 'Pattern classification unavailable, or no pixels were classified.'));
-  nodes.push(movesBox);
+    const top = moves.reduce((m, e) => e[1] > m[1] ? e : m);
+    nodes.push(fold('moves', 'Yearly move · share of area', h('div', {}, bar, h('div', { class: 'move-rows' }, moves.map(([k, v]) => h('div', { class: 'move-row' }, moveIcon(k, colorOf(k)), h('span', { class: 'name' }, k), h('span', { class: 'hint' }, MOVE_INFO[k]?.hint || ''), h('span', { class: 'mono' }, `${fmt(v)}%`))))),
+      `${fmt(top[1], 0)}% ${top[0]}`));
+  } else nodes.push(fold('moves', 'Yearly move · share of area', h('p', { class: 'status-line' }, 'Pattern classification unavailable, or no pixels were classified.'), 'n/a'));
 
   const changes = (s.changes || []).filter(c => validDate(c.date_a) && validDate(c.date_b));
   if (changes.length) {
     const max = Math.max(1e-9, ...changes.flatMap(c => [c.inc_km2, c.dec_km2].filter(isNum)));
     const bar = (v, color) => { const sp = h('span', {}); sp.style.width = `${isNum(v) ? v / max * 80 : 0}%`; sp.style.background = color; return sp; };
-    nodes.push(h('div', {}, h('div', { class: 'row-between' }, h('span', { class: 'card-title' }, 'Change between passes'), h('span', { class: 'mono fine' }, 'km² · est.')),
+    nodes.push(fold('changes', 'Change between passes', h('div', {},
       h('div', { class: 'intervals' }, changes.map(c => h('div', { class: 'interval' },
         h('span', { class: 'mono', style: 'font-size:11px' }, `${fmtShort(c.date_a)}→${fmtShort(c.date_b)}`),
         h('div', { class: 'bars' }, h('div', {}, bar(c.inc_km2, '#D08770'), `▲ ${fmt(c.inc_km2)}`), h('div', {}, bar(c.dec_km2, '#5E81AC'), `▼ ${fmt(c.dec_km2)}`))))),
-      h('p', { class: 'fine', style: 'margin-top:8px;font-size:11.5px' }, '▲ got brighter · ▼ got darker. Brightness changes, not confirmed flood areas.')));
+      h('p', { class: 'fine', style: 'margin-top:8px;font-size:11.5px' }, '▲ got brighter · ▼ got darker (km², est.). Brightness changes, not confirmed flood areas.')),
+      `${changes.length} intervals`));
   }
+  if (s.reason) nodes.push(fold('reason', 'Data limitations', h('p', { class: 'status-line' }, s.reason), 'read'));
   if (state.eventsStatus === 'ok') nodes.push(h('a', { class: 'btn', href: areaPath('events.geojson'), download: `${aoi.name}-events.geojson`, onclick: savedConfirm }, svgIcon(ICON.download, { size: 15 }), 'Download regions · GeoJSON'));
   panel.replaceChildren(...nodes);
 }
@@ -939,7 +945,8 @@ const SYNTH_COLORS = { flood_pulse: '#5E81AC', lasting_water: '#8FBCBB', tempora
 /** "Area synthesis": every significant region's full-season timeline added up (GET /{aoi}/synthesis). */
 function synthesisCard() {
   const aoi = state.aoi, name = aoi?.name, syn = state.synth[name];
-  const head = h('div', { class: 'card-title' }, 'Area synthesis', h('span', { class: 'mono fine' }, syn?.n_regions != null ? ` · ${syn.n_regions} REGIONS ≥${syn.min_area_km2} KM² · ~${syn.resolution_m} M` : ''));
+  const head = h('div', { class: 'row-between' }, h('span', { class: 'card-title' }, 'What happened here'),
+    h('span', { class: 'mono fine', title: syn?.n_regions != null ? `${syn.n_regions} regions ≥ ${syn.min_area_km2} km², computed at ~${syn.resolution_m} m` : '' }, syn?.n_regions != null ? `${syn.n_regions} REGIONS · ${fmt(syn.area_km2, 0)} KM²` : ''));
   if (syn === undefined) {
     state.synth[name] = null;
     const generation = state.generation;
@@ -953,13 +960,13 @@ function synthesisCard() {
     (syn.by_inference || []).map(r => { const seg = h('span', { title: `${r.label}: ${fmt(r.area_km2)} km²` }); seg.style.width = `${total ? 100 * r.area_km2 / total : 0}%`; seg.style.background = SYNTH_COLORS[r.key] || '#4C566A'; return seg; }));
   const rows = h('div', { class: 'synth-rows' }, (syn.by_inference || []).map(r => {
     const sw = h('i'); sw.style.background = SYNTH_COLORS[r.key] || '#4C566A';
-    return h('div', {}, sw, h('span', {}, r.label), h('span', { class: 'mono' }, `${fmt(r.area_km2)} km²`), h('span', { class: 'mono fine' }, `${r.n}`));
+    return h('div', { title: r.label }, sw, h('span', {}, r.label.split(' (')[0]), h('span', { class: 'mono' }, `${fmt(r.area_km2, 0)} km²`), h('span', { class: 'mono fine' }, `${r.n}`));
   }));
   const q = syn.label_check?.questions, sp = syn.label_check?.supports;
-  const check = q && sp && (q.n || sp.n) ? h('p', { class: 'synth-check' }, 'Timeline vs single-pair label: ',
-    h('span', { class: 'v-questions' }, `questions ${q.n} (${fmt(q.area_km2)} km²)`), ' · ', h('span', { class: 'v-supports' }, `supports ${sp.n} (${fmt(sp.area_km2)} km²)`)) : null;
-  const clusters = (syn.clusters || []).filter(c => c.n >= 2).slice(0, 4);
-  const clusterList = clusters.length ? h('div', { class: 'synth-clusters' }, h('div', { class: 'mono fine' }, 'NEIGHBOURING REGIONS THAT CHANGED TOGETHER'),
+  const check = q && sp && (q.n || sp.n) ? h('p', { class: 'synth-check', title: 'Does each region’s full-season timeline agree with the cause guessed from one pair of passes?' }, 'Full timeline vs label: ',
+    h('span', { class: 'v-supports' }, `agrees ${sp.n}`), ' · ', h('span', { class: 'v-questions' }, `disagrees ${q.n}`)) : null;
+  const clusters = (syn.clusters || []).filter(c => c.n >= 2).slice(0, 3);
+  const clusterList = clusters.length ? h('div', { class: 'synth-clusters' }, h('div', { class: 'mono fine' }, 'CHANGED TOGETHER · CLICK TO SHOW'),
     clusters.map(c => {
       const sw = h('i'); sw.style.background = SYNTH_COLORS[c.category] || '#4C566A';
       const when = c.water_date ? `water ${fmtShort(c.water_date)}${c.drained_by ? ` → drained ${fmtShort(c.drained_by)}` : ', stayed'}` : `${fmtShort(c.date_a)} → ${fmtShort(c.date_b)}`;
@@ -970,7 +977,8 @@ function synthesisCard() {
     const [frame, tag, label] = STORY_KIND[x.kind];
     return h('div', { class: `claim ${frame}` }, h('span', { class: tag }, label), h('span', {}, x.text));
   });
-  return h('div', { class: 'card-in synth' }, ...[head, bar, rows, check, clusterList, ...statements].filter(Boolean));
+  const why = statements.length ? fold('synth-why', 'Reasoning', h('div', { class: 'fold-stack' }, statements), `${statements.length} statements`) : null;
+  return h('div', { class: 'card-in synth' }, ...[head, bar, rows, check, clusterList, why].filter(Boolean));
 }
 function showCluster(c) {
   // a flood cluster reads best as the water mask on the flood date; anything else as the whole-period change layer
@@ -984,6 +992,7 @@ function showCluster(c) {
   if (state.ready && Array.isArray(b) && b.length === 4 && b.every(Number.isFinite)) state.map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: fitPadding(), duration: ms(650), maxZoom: 13 });
 }
 const STORY_KIND = { measured: ['c-meas', 'tag c8', '● MEASURED'], reported: ['c-ext', 'tag', '↗ REPORTED'], hypothesis: ['c-hyp', 'tag c15', '? HYPOTHESIS'] };
+const claimNode = x => { const [frame, tag, label] = STORY_KIND[x.kind]; return h('div', { class: `claim ${frame}` }, h('span', { class: tag }, label), h('span', {}, x.text)); };
 const VERDICT = { supports: 'The timing supports the proposed driver.', questions: 'The timing questions the proposed driver.' };
 async function loadRegionStory(pos, idx, rid) {
   const generation = state.generation, aoi = state.aoi;
@@ -1004,7 +1013,9 @@ async function loadRegionStory(pos, idx, rid) {
     main ? h('div', { class: 'mono ev-story-main' }, main) : null,
     svg,
     VERDICT[s.consistency] ? h('p', { class: `ev-verdict v-${s.consistency}` }, VERDICT[s.consistency]) : null,
-    ...statements.map(x => { const [frame, tag, label] = STORY_KIND[x.kind]; return h('div', { class: `claim ${frame}` }, h('span', { class: tag }, label), h('span', {}, x.text)); }),
+    ...statements.filter(x => x.kind === 'hypothesis').map(claimNode),
+    statements.some(x => x.kind !== 'hypothesis') ? fold('story-evidence', 'Measured evidence', h('div', { class: 'fold-stack' }, statements.filter(x => x.kind !== 'hypothesis').map(claimNode)),
+      `${statements.filter(x => x.kind !== 'hypothesis').length} facts`) : null,
   ].filter(Boolean));
   box.classList.remove('ev-story-in'); void box.offsetWidth; box.classList.add('ev-story-in');
 }
@@ -1208,6 +1219,8 @@ async function goSite(name, site) {
   if (state.ready) state.map.easeTo({ center: [site.lon, site.lat], zoom: Math.max(state.map.getZoom(), 12), duration: ms(500) });
   loadSpot(site.lon, site.lat);
 }
+const siteButton = name => site => h('button', { type: 'button', class: 'site', onclick: () => goSite(name, site) },
+  h('span', { class: 'k' }, `${site.rank} · ${site.place}`), h('span', { class: 'd' }, site.nisar), h('span', { class: 'd s2' }, site.s2));
 function renderStory() {
   const withData = state.aois.filter(a => (a.dates || []).some(validDate));
   const later = state.aois.filter(a => !(a.dates || []).some(validDate));
@@ -1250,7 +1263,7 @@ function renderStory() {
         h('span', {}, `Estimated open water went from ${fmt(summary.water_km2[steps.before])} km² on ${fd(steps.before)} to ${fmt(peak.value)} km² on ${fd(peak.date)}${after}.`)));
     }
     if (summary && isNum(summary.n_events)) claims.push(h('div', { class: 'claim c-meas' }, h('span', { class: 'tag c8' }, '● MEASURED'),
-      h('span', {}, `${summary.n_events} candidate change region${summary.n_events === 1 ? '' : 's'} passed the brightness-change checks.`)));
+      h('span', {}, `${fmt(summary.n_events, 0)} candidate change region${summary.n_events === 1 ? '' : 's'} passed the brightness-change checks.`)));
     if (!summary) claims.push(h('div', { class: 'claim c-meas', style: 'opacity:.7' }, h('span', { class: 'tag c8' }, '● MEASURED'), h('span', { class: 'dim' }, 'Pending. Nothing measured is shown yet.')));
     if (aoi.story) claims.push(h('div', { class: 'claim c-ext' }, h('span', { class: 'tag' }, '↗ CONTEXT'), h('span', {}, aoi.story)));
     const openDate = steps.peak || dates[0];
@@ -1270,9 +1283,8 @@ function renderStory() {
           h('div', { class: 'claims' }, claims),
           SITES[aoi.name] ? h('div', { class: 'sites' },
             h('div', { class: 'eyebrow', style: 'margin-top:4px' }, 'Cross-checked against Sentinel-2 optical imagery'),
-            SITES[aoi.name].map(site => h('button', { type: 'button', class: 'site', onclick: () => goSite(aoi.name, site) },
-              h('span', { class: 'k' }, `${site.rank} · ${site.place}`),
-              h('span', { class: 'd' }, site.nisar), h('span', { class: 'd s2' }, site.s2)))) : null,
+            SITES[aoi.name].slice(0, 2).map(siteButton(aoi.name)),
+            SITES[aoi.name].length > 2 ? fold(`sites-${aoi.name}`, `${SITES[aoi.name].length - 2} more cross-checked sites`, h('div', { class: 'fold-stack' }, SITES[aoi.name].slice(2).map(siteButton(aoi.name)))) : null) : null,
           h('div', { class: 'ch-cta' }, h('button', { type: 'button', class: 'btn btn-p lg', onclick: () => goDance(aoi.name, openDate) }, 'Explore in Dance'),
             h('span', { class: 'mono fine', style: 'font-size:11px' }, `OPENS AT ${fmtShort(openDate)} · HH · OUTLINES ON`)))));
   }));

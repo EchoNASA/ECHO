@@ -64,8 +64,16 @@ Selecting a layer:
    (peak water, event count, yearly-move breakdown), not tied to whichever layer is currently selected. Only
    the Legend card is layer-specific.
 
+### Findings panel layout (decluttered)
+Top to bottom: peak open water + water chart; one row of tiles (change regions, passes, flooded vegetation);
+**"What happened here"** (the area synthesis card); then collapsed sections — Full written summary, Yearly
+move, Change between passes, Data limitations — and the GeoJSON download. Collapsed sections (`<details>`) keep
+their open/closed state across re-renders (date steps, layer switches). Inside the synthesis card the reasoning
+statements are folded under "Reasoning"; in "How it unfolded" the hypothesis stays visible and the measured /
+reported facts fold under "Measured evidence". Story chapters show two Sentinel-2 cross-check sites and fold the rest.
+
 ### Area synthesis (Findings panel)
-- Card **"Area synthesis"** under "Integrated findings" (`GET /api/nisar/{aoi}/synthesis`, `area_synthesis.py`):
+- Card **"What happened here"** (area synthesis), under the tiles (`GET /api/nisar/{aoi}/synthesis`, `area_synthesis.py`):
   every region ≥ 0.5 km² (Gandak: 449 of 22,400) gets the same full-season timeline as "How it unfolded"
   (computed on rasters decimated to ≤1500 px, ~60 m for Gandak), then they are added up:
   - area by outcome: short-lived flooding (water came and drained), water appeared and stayed, temporary change,
@@ -102,9 +110,9 @@ Selecting a layer:
 - No floating text label should ever appear on the map for an individual region (removed deliberately — it
   doesn't scale past a handful of regions). The color key lives once, persistently, in the Legend card
   below every per-layer legend ("Change outline colors").
-- Clicking a drawn outline opens the evidence/explanation panel for that region (driver, mechanism,
-  confidence, "can't tell" caveat). On desktop it also opens the spot chart for the clicked pixel (labelled
-  "inside R-xx"); on phones only the evidence sheet opens. Clicking bare ground opens only the spot chart. On the **HH change** layer, clicking a coloured change
+- Clicking a drawn outline opens **only** the evidence/explanation panel for that region (driver, mechanism,
+  confidence, "can't tell" caveat, and its own region timeline); any open spot chart closes. Clicking bare ground
+  opens only the spot chart. On the **HH change** layer, clicking a coloured change
   pixel that isn't under a drawn outline still opens the region it belongs to (smallest containing region,
   including hidden small/uncertain ones; `regionAt()` in `common.js`). Surface-disturbance outlines are purple
   (`#B48EAD`) so they can't be mistaken for HH change's amber "brighter" pixels.
