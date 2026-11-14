@@ -1396,7 +1396,6 @@ async function goCheckpoint(name, id) {
   selectCheckpoint(c.id);
   cpOpenSpot(c);
 }
-}
 function storyThumb(aoi, dates) {
   // Real HH tiles for the LAST pass, framed on the AOI bbox (tiles outside the data return 204 and stay empty).
   // Independent of the summary on purpose: the thumbnail is built once per AOI, so tile requests are not
