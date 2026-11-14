@@ -174,8 +174,8 @@ def demo_bundle_root(tmp_path):
                         "driver": "flood",
                         "mechanism": "inundation",
                         "confidence": 0.8,
-                        "because": "HH decrease",
-                        "cant_tell": "",
+                        "because": ["HH decrease"],
+                        "cant_tell": [],
                     },
                 },
             }
@@ -191,7 +191,8 @@ def demo_bundle_root(tmp_path):
         "track": "149D_075",
         "dates": ["2026-09-04", "2026-09-28"],
         "water_km2": {"2026-09-04": 0.1, "2026-09-28": 0.5},
-        "changes": [{"date_a": "2026-09-04", "date_b": "2026-09-28", "inc_km2": 0.4, "dec_km2": 0.0}],
+        "changes": [{"date_a": "2026-09-04", "date_b": "2026-09-28", "inc_km2": 0.4, "dec_km2": 0.0,
+                     "spans_gap": False, "gap_reason": None}],
         "n_events": 1,
         "moves_pct": {},
         "reason": "ok",
@@ -231,7 +232,7 @@ def demo_bundle_root(tmp_path):
                 "water": {"per_date": True, "dates": ["2026-09-28"], "reason": None},
                 "change": {"per_date": False, "available": False, "date_a": None, "date_b": None, "reason": "Not built"},
                 "moves": {"per_date": False, "available": False, "reason": "Not built"},
-                "fv": {"per_date": False, "available": False, "reason": "Not generated"},
+                "fv": {"per_date": True, "dates": [], "available": False, "reason": "Not generated"},
             },
             "summary_available": True,
             "events_available": True,
@@ -336,6 +337,23 @@ def test_aoi_list_contains_expected_aoi(demo_client):
     assert r.status_code == 200
     names = [a["name"] for a in r.json()]
     assert "sample_aoi" in names
+
+
+def test_aoi_records_carry_checkpoints_in_bundle_mode(demo_bundle_root):
+    from tests.nisar.test_api import assert_checkpoint_shape
+
+    client = TestClient(create_app(provider=DemoProvider.from_root(demo_bundle_root)))
+    assert client.get("/api/nisar/aois").json()[0]["checkpoints"] == []  # no checkpoints configured for it
+
+    manifest = json.loads((demo_bundle_root / "bundle.json").read_text())
+    manifest["aois"][0]["name"] = "nepal_gandak"  # same AOI name as config -> its checkpoints are merged in
+    (demo_bundle_root / "bundle.json").write_text(json.dumps(manifest))
+    client = TestClient(create_app(provider=DemoProvider.from_root(demo_bundle_root)))
+    cps = client.get("/api/nisar/aois").json()[0]["checkpoints"]
+    assert [c["rank"] for c in cps] == [1, 2, 3, 4, 5]
+    for c in cps:
+        assert_checkpoint_shape(c)
+    assert cps[0]["evidence"]["s2_before"]["water_km2"] == 8.6 and cps[0]["evidence"]["s2_after_clear_pct"] == 68
 
 
 def test_availability_layer_coverage(demo_client):

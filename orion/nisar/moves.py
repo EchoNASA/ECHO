@@ -6,7 +6,7 @@ dozen — never the pixel grid, which can be millions of pixels for the real Nep
 """
 import numpy as np
 
-from orion.nisar.config import (CYCLE_DB, MIN_OBS_MOVE, MIN_SEG, PULSE_DB, STEADY_AMP_DB, STEP_DB,
+from orion.nisar.config import (BLOCK_PX, CYCLE_DB, MIN_OBS_MOVE, MIN_SEG, PULSE_DB, STEADY_AMP_DB, STEP_DB,
                                  STEP_NOISE_RATIO)
 
 MOVES = ("nodata", "steady", "pulse", "step", "cycle", "irregular")
@@ -66,11 +66,35 @@ def _percentile(cube, q):
     return lower + (upper - lower) * (position - lo)
 
 
+def _pulse_seg(T):
+    """Observations needed on each side of a pulse (and used for its baseline). MIN_SEG for long series; for a
+    short series (T < 2*MIN_SEG+2, e.g. 6-7 dates) it shrinks so a clear 1-2-date excursion can still sit in
+    the interior with >= 2 baseline dates on each side: (T-2)//2 leaves room for a 2-date excursion."""
+    return min(MIN_SEG, (T - 2) // 2)
+
+
+def move_limits(n_dates):
+    """Plain-language reasons why some moves cannot be detected with only `n_dates` observations ([] if none).
+    Kept next to classify() so the reasons always match what it can actually do."""
+    if n_dates < MIN_OBS_MOVE:
+        return [f"only {n_dates} observation(s); Dance Card classification needs at least {MIN_OBS_MOVE}"]
+    out = []
+    if n_dates < 2 * MIN_SEG + 1:
+        out.append(f"'cycle' cannot be detected with {n_dates} dates: it needs a peak with at least "
+                   f"{MIN_SEG} dates on each side ({2 * MIN_SEG + 1} dates)")
+    if _pulse_seg(n_dates) < MIN_SEG:
+        out.append(f"with only {n_dates} dates, 'pulse' is judged against {_pulse_seg(n_dates)} baseline "
+                   f"dates on each side instead of {MIN_SEG}, so it is less certain")
+    return out
+
+
 def classify(hh, hv, dates):
     """hh, hv: (T,H,W) dB, NaN=invalid. dates: tuple of ISO date strings, len T. Returns (codes uint8 (H,W),
-    when_doy float32 (H,W) day-of-year of the pixel's event date, NaN where no event)."""
-    import datetime
+    when float32 (H,W) = index into `dates` of the pixel's event date, NaN where no event). An index (not a
+    day-of-year) so the date stays correct across a new year.
 
+    Processed in row blocks of config.BLOCK_PX rows to bound memory on full-AOI cubes; every operation is
+    per-pixel, so the result is identical to classifying the whole cube at once."""
     if hh.ndim != 3 or hv.shape != hh.shape or len(dates) != hh.shape[0]:
         raise ValueError("hh/hv must have matching (T,H,W) shapes and T dates")
     T, H, W = hh.shape
@@ -78,6 +102,17 @@ def classify(hh, hv, dates):
     when = np.full((H, W), np.nan, np.float32)
     if T < MIN_OBS_MOVE:
         return codes, when
+    block = max(int(BLOCK_PX), 1)
+    for r0 in range(0, H, block):
+        r1 = min(r0 + block, H)
+        codes[r0:r1], when[r0:r1] = _classify_block(hh[:, r0:r1], hv[:, r0:r1])
+    return codes, when
+
+
+def _classify_block(hh, hv):
+    T, H, W = hh.shape
+    codes = np.zeros((H, W), np.uint8)
+    when = np.full((H, W), np.nan, np.float32)
 
     n_valid = np.isfinite(hh).sum(0)
     have_data = n_valid >= MIN_OBS_MOVE
@@ -100,6 +135,7 @@ def classify(hh, hv, dates):
     hv_med = _running_median3(hv)
     is_cycle = np.zeros((H, W), bool)
     cycle_k = np.full((H, W), -1, np.int16)
+    # Needs T >= 2*MIN_SEG+1 for any candidate peak; move_limits() reports that honestly when it can't.
     for p_idx in range(MIN_SEG, T - MIN_SEG):
         before_med = _percentile(hv_med[:p_idx], 50)
         after_med = _percentile(hv_med[p_idx + 1:], 50)
@@ -110,9 +146,11 @@ def classify(hh, hv, dates):
         cycle_k = np.where(hit, p_idx, cycle_k)
     is_cycle &= have_data & ~is_steady & ~is_step
 
-    n_edge = min(3, T // 2) or 1
-    first_mean = np.nanmean(hh[:n_edge], axis=0)
-    last_mean = np.nanmean(hh[-n_edge:], axis=0)
+    pulse_seg = _pulse_seg(T)
+    n_edge = pulse_seg
+    with np.errstate(invalid="ignore"), _quiet_nanmean():
+        first_mean = np.nanmean(hh[:n_edge], axis=0)
+        last_mean = np.nanmean(hh[-n_edge:], axis=0)
     # All-invalid pixels remain code 0; unlike nanargmin/nanargmax these do not raise for them.
     hh_min_idx = np.argmin(np.where(np.isfinite(hh), hh, np.inf), axis=0)
     hh_max_idx = np.argmax(np.where(np.isfinite(hh), hh, -np.inf), axis=0)
@@ -124,13 +162,11 @@ def classify(hh, hv, dates):
     use_min = dep_min >= dep_max
     pulse_idx = np.where(use_min, hh_min_idx, hh_max_idx)
     pulse_dep = np.where(use_min, dep_min, dep_max)
-    interior = (pulse_idx >= MIN_SEG) & (pulse_idx <= T - 1 - MIN_SEG)
+    interior = (pulse_idx >= pulse_seg) & (pulse_idx <= T - 1 - pulse_seg)
     is_pulse = (have_data & ~is_steady & ~is_step & ~is_cycle & interior &
                 (pulse_dep >= PULSE_DB) & (np.abs(first_mean - last_mean) < STEP_DB))
 
     is_irregular = have_data & ~is_steady & ~is_step & ~is_cycle & ~is_pulse
-
-    doy = np.array([datetime.date.fromisoformat(d).timetuple().tm_yday for d in dates], np.float32)
 
     codes[is_steady] = 1
     codes[is_pulse] = 2
@@ -138,13 +174,24 @@ def classify(hh, hv, dates):
     codes[is_cycle] = 4
     codes[is_irregular] = 5
 
-    when[is_pulse] = doy[pulse_idx[is_pulse]]
-    step_k_clamped = np.clip(step_k, 0, T - 1)
-    when[is_step] = doy[step_k_clamped[is_step]]
-    cycle_k_clamped = np.clip(cycle_k, 0, T - 1)
-    when[is_cycle] = doy[cycle_k_clamped[is_cycle]]
+    when[is_pulse] = pulse_idx[is_pulse]
+    when[is_step] = np.clip(step_k, 0, T - 1)[is_step]
+    when[is_cycle] = np.clip(cycle_k, 0, T - 1)[is_cycle]
 
     return codes, when
+
+
+class _quiet_nanmean:
+    """Silence numpy's "Mean of empty slice" RuntimeWarning for all-NaN (nodata) pixels; they stay code 0."""
+
+    def __enter__(self):
+        import warnings
+        self._ctx = warnings.catch_warnings()
+        self._ctx.__enter__()
+        warnings.simplefilter("ignore", RuntimeWarning)
+
+    def __exit__(self, *exc):
+        return self._ctx.__exit__(*exc)
 
 
 def classify_series(hh, hv, dates):
@@ -155,7 +202,4 @@ def classify_series(hh, hv, dates):
     move = MOVES[int(codes[0, 0])]
     if np.isnan(when[0, 0]):
         return move, None
-    doy = int(round(float(when[0, 0])))
-    year = int(dates[0][:4])
-    event_date = (np.datetime64(f"{year}-01-01") + np.timedelta64(doy - 1, "D"))
-    return move, str(event_date)
+    return move, str(dates[int(round(float(when[0, 0])))])

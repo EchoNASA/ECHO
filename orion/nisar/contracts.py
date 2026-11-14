@@ -92,7 +92,12 @@ class DatasetProvider(Protocol):
         ...
 
     def aois(self) -> List[Dict[str, Any]]:
-        """Return list of available AOI records."""
+        """Return list of available AOI records: {name, bbox, track, story, stretch, dates, has_summary,
+        checkpoints}. `checkpoints` is a list ([] when none) of flood check points from config.AOIS[name]
+        ["checkpoints"]: {id, rank, name, country, bbox [lon0, lat0, lon1, lat1], point [lon, lat],
+        status "candidate", source, evidence {nisar_dark_km2, nisar_drop_pct, s2_before {date, water_km2},
+        s2_after {date, water_km2}, s2_after_clear_pct, note}, check {water_dates, change_pair, recovery_date,
+        expect}} -- candidates to check, not verified findings."""
         ...
 
     def legends(self) -> Dict[str, Any]:

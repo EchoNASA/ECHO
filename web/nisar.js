@@ -3,6 +3,9 @@ import {
   h, getJSON, validDate, dayNum, daysBetween, fmtDate, fmtShort, isNum, timelineGaps, waterEntries, peakWater,
   storySteps, explanationOf, driverOf, regionList, regionAt, confidenceSegments, niceScale, tilesForBbox,
   snapToPass, nextPassEstimate, swipeDelta, compareChips,
+  asList, provenanceOf, changePairOf, pairSpansGap, spotErrorMessage,
+  bboxBounds, bboxRing, checkpointsOf, checkpointEvidenceLine, checkpointVerdict, fmtDeltaDb, verdictLabel,
+  checkpointBadge, checkpointRealCheckLine,
 } from './common.js';
 import { renderChart, renderWaterChart } from './chart.js';
 
@@ -25,23 +28,6 @@ const DRIVERS = {
   'flooding': '#5E81AC', 'water receding': '#8FBCBB', 'flooded vegetation': '#81A1C1', 'biomass loss': '#BF616A',
   'crop growth': '#A3BE8C', 'harvest': '#EBCB8B', 'surface disturbance': '#B48EAD', 'uncertain': '#D8DEE9',
 };
-// Independent optical cross-check: 5 real points inside nepal_gandak where someone compared our NISAR-derived
-// darkening (Sep 16 -> Sep 28) against Sentinel-2 optical water extent for the same window. Not computed by
-// this app -- a manual, external verification, kept here only to surface it as evidence, not as live data.
-const SITES = {
-  nepal_gandak: [
-    { rank: 1, place: 'Below Valmikinagar barrage (Madanpur/Sidhaw)', lon: 83.969, lat: 27.233, date: '2026-09-28',
-      nisar: '18 km² strongly darker on 28 Sep (−53%)', s2: 'Sentinel-2 water 8.6 → 18.7 km² (68% cloud-free, best optical proof)' },
-    { rank: 2, place: 'Gandak west of Piprasi', lon: 83.987, lat: 27.143, date: '2026-09-28',
-      nisar: '37 km² darker (53% of box)', s2: 'Sentinel-2 water 1.7 → 5.0 km²' },
-    { rank: 3, place: 'Gandak near Jogapatti', lon: 84.250, lat: 26.90, date: '2026-09-28',
-      nisar: '44 km² darker (61% of box, strongest radar signal)', s2: 'Sentinel-2 water → 5.6 km² (cloudy)' },
-    { rank: 4, place: 'Gandak near Madhubani (Bagaha)', lon: 84.133, lat: 27.008, date: '2026-09-28',
-      nisar: '30 km² darker', s2: 'Sentinel-2 water 2.6 → 6.0 km² (only 16% cloud-free: weak)' },
-    { rank: 5, place: 'East-bank fields south of Bagaha', lon: 84.176, lat: 27.008, date: '2026-09-28',
-      nisar: '36 km² darker', s2: 'Sentinel-2 water 0.9 → 4.7 km² (hazy: uncertain)' },
-  ],
-};
 const MOVE_INFO = {
   steady: { hint: 'no real change', icon: 'M2 6 H20' },
   pulse: { hint: 'up, then back', icon: 'M2 9 H7 L11 2 L15 9 H20' },
@@ -50,9 +36,14 @@ const MOVE_INFO = {
   irregular: { hint: 'no clear pattern', icon: 'M2 7 L5 3 L8 9 L10 4 L13 8 L16 2 L20 7' },
 };
 const ICON = {
-  check: 'M5 12l5 5 9-10', warn: 'M12 3l10 18H2z M12 10v5M12 18h.01', info: 'M12 11v6M12 7.5h.01',
-  download: 'M12 4v11M7 10l5 5 5-5M5 20h14', compare: 'M12 2v20', refresh: 'M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7',
+  check: 'M5 12l5 5 9-10', warn: 'M12 3l10 18H2z M12 10v5M12 18h.01',
+  download: 'M12 4v11M7 10l5 5 5-5M5 20h14', refresh: 'M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7',
 };
+// Unknown drivers (a driver string that is not in DRIVERS): handled ONE way everywhere (map, region list,
+// evidence chip, counts) - drawn like "uncertain" (neutral colour, dashed, no fill) and named with
+// "unknown driver" in text. Never given a confident colour. isKnownDriver() is the single test for this.
+const isKnownDriver = d => Object.hasOwn(DRIVERS, d) && d !== 'uncertain';
+const CP_COLOR = '#B48EAD'; // flood check points: distinct from every driver colour and from the cyan AOI box
 const params = new URLSearchParams(location.search);
 const SAMPLE = params.has('fixture') || params.has('sample');
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -68,7 +59,22 @@ const state = {
   layer: 'hh', date: null, outlines: false, comparing: false, compareLayer: 'hh', compareDate: null, swipe: 50,
   view: 'findings', toastKey: null, toastTimer: null,
   loaded: new Set(), preloading: false, preloadTotal: 0, na: new Set(), labels: [], radarSeq: 0, ranges: {},
+  spotCollapsed: false, attribution: null, storyKey: null, storyRefs: new Map(), compareCompact: false,
+  checkpoints: [], cpOn: true, cpSelected: null, cpMarkers: [], seriesCp: null, spotPending: null,
 };
+const provenance = () => provenanceOf(state.dataset);
+/** Tag for numbers derived from the data: "MEASURED" only when the dataset is confirmed real. */
+const measuredTag = () => ({ real: 'MEASURED', synthetic: 'SYNTHETIC', unknown: 'UNVERIFIED' })[provenance()];
+const isMobile = () => matchMedia('(max-width: 760px)').matches;
+/** Label for the aggregate layers: the change layer covers ONE date pair (never "whole period"); yearly move is the whole record. */
+function changePair() { return changePairOf(state.availability, state.summary); }
+function periodLabel(layer) {
+  if (layer !== 'change') return 'WHOLE PERIOD';
+  const pair = changePair();
+  return pair ? `${fmtShort(pair[0])} → ${fmtShort(pair[1])}` : 'CHANGE PAIR';
+}
+/** One-line announcement for screen readers (used instead of live regions that fire on every playback step). */
+function announce(text) { const el = $('sr-announce'); if (el) el.textContent = text; }
 const areaPath = (suffix, aoi = state.aoi) => `${BASE}/${encodeURIComponent(aoi.name)}/${suffix}`;
 
 function svgIcon(d, { size = 16, stroke = 'currentColor', width = 2, fill = 'none', dash } = {}) {
@@ -100,6 +106,8 @@ function linkStatus(kind, text) { $('app-status').dataset.state = kind; $('app-s
 // Banners stack in #banner-stack; offset the map/panels by its measured height rather than a
 // fixed per-banner constant, since net/demo/sample banners can be visible at the same time.
 function syncBannerOffset() { body.style.setProperty('--banner-offset', `${$('banner-stack').offsetHeight}px`); }
+// Banner text can wrap or reflow (resize, font load) without any banner being shown/hidden; observe the container itself.
+if (typeof ResizeObserver === 'function') new ResizeObserver(syncBannerOffset).observe($('banner-stack'));
 function netError(message) {
   $('net-banner').hidden = !message; $('net-detail').textContent = message || '';
   if (message) linkStatus('error', 'OFFLINE');
@@ -110,8 +118,7 @@ function toast(kind, message, actions = [], key = null) {
   state.toastKey = key; clearTimeout(state.toastTimer);
   const el = $('map-toast');
   const color = kind === 'warn' ? '#D08770' : '#D8DEE9';
-  const iconPath = kind === 'warn' ? ICON.warn : 'M12 11v6M12 7.5h.01';
-  const icon = kind === 'warn' ? svgIcon(iconPath, { stroke: color }) : svgIcon(iconPath, { stroke: color });
+  const icon = svgIcon(kind === 'warn' ? ICON.warn : 'M12 11v6M12 7.5h.01', { stroke: color });
   if (kind !== 'warn') { const c = document.createElementNS(SVGNS, 'circle'); c.setAttribute('cx', 12); c.setAttribute('cy', 12); c.setAttribute('r', 9); icon.prepend(c); }
   const row = actions.length ? h('div', { class: 'row-gap' }, actions.map(([label, fn, primary]) => h('button', { type: 'button', class: `btn${primary ? ' btn-p' : ''}`, onclick: () => { hideToast(); fn(); } }, label))) : null;
   el.replaceChildren(icon, h('div', { style: 'flex:1' }, h('div', {}, message), row));
@@ -195,7 +202,8 @@ function legendBody(key, compact = false) {
   } else if (key === 'moves') {
     out.push(h('div', { class: 'legend-grid' }, stops.map(([, color, label]) => h('div', {}, moveIcon(label, safeColor(color)), label))));
   } else if (key === 'change') {
-    const range = state.dates.length ? `SUMMARY · ${fmtShort(state.dates[0])} → ${fmtShort(state.dates.at(-1))}` : 'SUMMARY · WHOLE PERIOD';
+    // The change layer is one date pair (availability.layers.change), not the whole record.
+    const range = `CHANGE · ${periodLabel('change')}`;
     out.push(h('div', { class: 'legend-rows' }, stops.map(([, color, label]) => {
       const sw = h('span', { class: 'chip-sw' }); sw.style.background = safeColor(color);
       return h('div', {}, sw, `${/bright/i.test(label) ? '▲ Got ' : /dark/i.test(label) ? '▼ Got ' : ''}${label}`);
@@ -241,7 +249,7 @@ function setLayer(key) {
   // outlines off, the real difference in the river channel became clearly visible). Outlines ARE the point
   // when looking at change/moves (they're already the aggregate), so default them on only there.
   state.outlines = PERIOD_LAYERS.includes(key);
-  toggleEvents(); renderLayerLists(); renderLegend(); refreshMaps(); renderHud();
+  toggleEvents(); renderLayerLists(); renderLegend(); refreshMaps(); renderHud(); renderLimits();
   if (state.comparing) renderCompare();
 }
 
@@ -356,13 +364,23 @@ function step(delta) {
   const i = state.dates.indexOf(state.date);
   selectDate(state.dates[(i + delta + state.dates.length) % state.dates.length]);
 }
+// While playing, the live regions that change every step (#selected-date, #dashboard) are switched off so a
+// screen reader isn't flooded; on pause one summary line is announced instead.
+function setLive(on) { for (const id of ['selected-date', 'dashboard']) $(id).setAttribute('aria-live', on ? 'polite' : 'off'); }
 function pause() {
+  const wasPlaying = !!state.timer;
   clearInterval(state.timer); state.timer = null; body.classList.remove('playing');
   $('play').setAttribute('aria-label', 'Play through passes'); $('hud-rec').classList.remove('on');
+  setLive(true);
+  if (wasPlaying && state.date) {
+    const i = state.dates.indexOf(state.date), w = state.summary?.water_km2?.[state.date];
+    announce(`Paused on ${fmtDate(state.date)}, pass ${i + 1} of ${state.dates.length}${isNum(w) ? `, estimated open water ${fmt(w)} square kilometres` : ''}.`);
+  }
 }
 function play() {
   if (state.timer) { pause(); return; }
   if (state.dates.length < 2 || (state.preloading && readyCount() < 2)) return;
+  setLive(false);
   body.classList.add('playing'); $('play').setAttribute('aria-label', 'Pause'); $('hud-rec').classList.add('on');
   state.timer = setInterval(() => step(1), PLAY_STEP_MS / state.speed);
 }
@@ -400,8 +418,10 @@ $('speed').addEventListener('click', () => {
 /* ---------------- HUD ---------------- */
 function renderHud() {
   const t = trackParts(state.aoi?.track);
-  $('hud-code').textContent = `NISAR · L-SAR · ${CODES[state.layer] || ''}${t ? ` · TRK ${t.track} ${t.dir}` : ''}`;
-  $('hud-date').textContent = AGGREGATE.has(state.layer) ? 'WHOLE PERIOD' : state.date || '—';
+  const prov = provenance();
+  const source = prov === 'real' ? 'NISAR · L-SAR' : prov === 'synthetic' ? 'DEMO · SYNTHETIC' : 'SOURCE UNVERIFIED';
+  $('hud-code').textContent = `${source} · ${CODES[state.layer] || ''}${t ? ` · TRK ${t.track} ${t.dir}` : ''}`;
+  $('hud-date').textContent = AGGREGATE.has(state.layer) ? periodLabel(state.layer) : state.date || '—';
 }
 function updateScale() {
   if (!state.map) return;
@@ -488,13 +508,22 @@ function updateAoiBboxLayer(map) {
   ]] } }] : [];
   map.getSource('aoi-bbox')?.setData({ type: 'FeatureCollection', features });
 }
+/** Attribution follows provenance: the NISAR / ASF credit is only shown once the dataset is confirmed real. */
+function updateAttribution() {
+  if (!state.map) return;
+  if (state.attribution) state.map.removeControl(state.attribution);
+  const prov = provenance();
+  const text = prov === 'real' ? 'NISAR · NASA / ISRO · ASF DAAC' : prov === 'synthetic' ? 'Synthetic demo data · not NASA/ISRO observations' : 'Data source unverified';
+  state.attribution = new maplibregl.AttributionControl({ compact: true, customAttribution: text });
+  state.map.addControl(state.attribution, 'bottom-left');
+}
 async function initMaps() {
   if (!window.maplibregl) throw new Error('The vendored map library did not load.');
   if (typeof maplibregl.supported === 'function' && !maplibregl.supported()) throw new Error('WebGL is unavailable. Enable hardware acceleration to view the radar map.');
   state.map = new maplibregl.Map({ container: 'dance-map', style: baseStyle(), center: [84.2, 27.3], zoom: 7, attributionControl: false });
   state.compareMap = new maplibregl.Map({ container: 'compare-map', style: baseStyle(), center: [84.2, 27.3], zoom: 7, interactive: false, attributionControl: false });
   state.map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
-  state.map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: 'NISAR · NASA / ISRO · ASF DAAC' }), 'bottom-left');
+  updateAttribution();
   state.map.on('move', () => {
     state.compareMap.jumpTo({ center: state.map.getCenter(), zoom: state.map.getZoom(), bearing: state.map.getBearing(), pitch: state.map.getPitch() });
     updateScale();
@@ -508,6 +537,10 @@ async function initMaps() {
   });
   state.map.on('click', event => {
     if (!state.aoi) return;
+    if (state.cpOn && state.map.getLayer('cp-pin')) { // a click on a check-point pin selects it (the box itself stays clickable for spot charts)
+      const pin = state.map.queryRenderedFeatures(event.point, { layers: ['cp-pin'] })[0];
+      if (pin) { selectCheckpoint(String(pin.properties?.id)); return; }
+    }
     const ids = ['events-fill', 'events-line', 'events-uncertain'].filter(id => state.map.getLayer(id));
     let feature = state.outlines && ids.length ? state.map.queryRenderedFeatures(event.point, { layers: ids })[0] : null;
     let pos = feature ? state.regions.findIndex(r => r.idx === Number(feature.properties?._idx)) : -1;
@@ -524,7 +557,7 @@ async function initMaps() {
     loadSpot(event.lngLat.lng, event.lngLat.lat, feature);
   });
   await Promise.all([state.map, state.compareMap].map(map => new Promise(resolve => map.once('load', resolve))));
-  state.ready = true; updateScale(); refreshMaps(); eventLayers(); updateAoiBboxLayer(state.map); fitArea();
+  state.ready = true; updateScale(); refreshMaps(); eventLayers(); updateAoiBboxLayer(state.map); drawCheckpoints(); fitArea();
 }
 function fitPadding() {
   return matchMedia('(max-width: 760px)').matches ? { top: 70, bottom: 200, left: 20, right: 70 } : { top: 40, bottom: 170, left: (body.classList.contains('panels-collapsed') ? 84 : 352), right: 392 };
@@ -581,12 +614,13 @@ async function probeLayer(side, layer, date, url) {
   let status;
   const probeUrl = tileXY(url, aoi); if (!probeUrl) return;
   try { status = (await fetch(probeUrl)).status; } catch { return; }
-  const current = side === 'left' ? state.layer === layer && (AGGREGATE.has(layer) || state.date === date) : state.comparing && state.compareLayer === layer;
+  const current = side === 'left' ? state.layer === layer && (AGGREGATE.has(layer) || state.date === date)
+    : state.comparing && state.compareLayer === layer && (AGGREGATE.has(layer) || state.compareDate === date);
   if (status !== 404 || generation !== state.generation || !current) return;
   if (side === 'left') {
     if (!AGGREGATE.has(layer)) { state.na.add(`${layer}|${date}`); renderLayerLists(); }
     $('map-na').hidden = false;
-    $('map-na-text').textContent = `${CODES[layer] || layer} N/A · ${AGGREGATE.has(layer) ? 'WHOLE PERIOD' : fmtShort(date)}`;
+    $('map-na-text').textContent = `${CODES[layer] || layer} N/A · ${AGGREGATE.has(layer) ? periodLabel(layer) : fmtShort(date)}`;
   }
   const name = state.layers[layer]?.title || layer;
   const actions = layer !== 'hh' && state.layers.hh ? [['Show HH', () => (side === 'left' ? setLayer('hh') : setCompare({ layer: 'hh' })), true]] : [];
@@ -656,7 +690,7 @@ function refreshMaps() {
 }
 
 /* ---------------- compare / swipe ---------------- */
-function sideLabel(layer, date) { return `${CODES[layer] || layer} · ${AGGREGATE.has(layer) ? 'WHOLE PERIOD' : fmtDate(date)}`; }
+function sideLabel(layer, date) { return `${CODES[layer] || layer} · ${AGGREGATE.has(layer) ? periodLabel(layer) : fmtDate(date)}`; }
 function setSwipe(value) {
   state.swipe = Math.max(0, Math.min(100, value));
   $('map-stage').style.setProperty('--swipe', `${state.swipe}%`);
@@ -677,6 +711,7 @@ function toggleCompare(on, opts = {}) {
   for (const id of ['compare-map', 'swipe', 'compare-card', 'compare-card-left', 'between']) $(id).hidden = !on;
   $('compare-open').setAttribute('aria-pressed', String(on)); $('m-compare').setAttribute('aria-pressed', String(on));
   if (on) {
+    setCompareCompact(isMobile()); // phones: start compact so the card doesn't sit on the swipe handle
     if (opts.left) selectDate(opts.left);
     const i = state.dates.indexOf(state.date);
     state.compareDate = opts.right && state.dates.includes(opts.right) ? opts.right
@@ -708,8 +743,8 @@ function renderCompare() {
   const leftIdx = state.dates.indexOf(state.date), rightIdx = state.dates.indexOf(state.compareDate);
   $('compare-left-layer').textContent = `${state.layers[state.layer]?.title || state.layer} · ${layerUnit(state.layer)}`;
   $('compare-left-legend').replaceChildren(...legendBody(state.layer, true));
-  $('compare-left-date').textContent = AGGREGATE.has(state.layer) ? 'WHOLE PERIOD' : `${fmtShort(state.date)}${leftIdx >= 0 ? ` · PASS ${leftIdx + 1}` : ''}`;
-  $('compare-date-text').textContent = AGGREGATE.has(state.compareLayer) ? 'WHOLE PERIOD' : `${fmtShort(state.compareDate)}${rightIdx >= 0 ? ` · PASS ${rightIdx + 1}` : ''}`;
+  $('compare-left-date').textContent = AGGREGATE.has(state.layer) ? periodLabel(state.layer) : `${fmtShort(state.date)}${leftIdx >= 0 ? ` · PASS ${leftIdx + 1}` : ''}`;
+  $('compare-date-text').textContent = AGGREGATE.has(state.compareLayer) ? periodLabel(state.compareLayer) : `${fmtShort(state.compareDate)}${rightIdx >= 0 ? ` · PASS ${rightIdx + 1}` : ''}`;
   $('map-label').replaceChildren(h('span', { class: 'c8' }, '◀ L'), sideLabel(state.layer, state.date));
   $('compare-label').replaceChildren(sideLabel(state.compareLayer, state.compareDate), h('span', { class: 'c9' }, 'R ▶'));
   // between readout
@@ -718,10 +753,21 @@ function renderCompare() {
   const wa = state.summary?.water_km2?.[a], wb = state.summary?.water_km2?.[b];
   const parts = [h('div', { class: 'col' }, h('span', { class: 'eyebrow' }, 'Between passes'), h('span', { class: 'mono' }, days ? `${fmtShort(a)} → ${fmtShort(b)} · ${days} days` : `${fmtShort(a)} · same pass`))];
   if (isNum(wa) && isNum(wb)) parts.push(h('div', { class: 'sep' }), h('div', { class: 'col' }, h('span', { class: 'fine', style: 'font-size:12px' }, 'Open water'), h('span', { class: 'mono', style: 'font-size:15px;font-weight:600' }, `${fmt(wa)} → ${fmt(wb)} km²`)), h('span', { class: 'badge b-est' }, 'Estimate'));
-  if (days) parts.push(h('div', { class: 'sep' }), h('span', { class: 'note' }, `Any change happened some time inside this ${days}-day window, not on a single day.`));
+  const caveat = days ? `Any change happened some time inside this ${days}-day window, not on a single day.` : '';
+  const spans = days && pairSpansGap(a, b, allGaps());
+  if (days) parts.push(h('div', { class: 'sep' }), h('span', { class: 'note' }, caveat));
+  if (spans) parts.push(h('span', { class: 'badge b-est', title: 'A data gap falls between these two passes' }, '⚠ spans data gap'));
   $('between').replaceChildren(...parts);
+  // The .between strip is hidden on phones, so the same caveat lives inside the right-hand card too.
+  $('compare-window-note').replaceChildren(...(days ? [h('span', {}, `${fmtShort(a)} → ${fmtShort(b)} · ${days} days. ${caveat}`), spans ? h('span', { class: 'gap-warn' }, '⚠ This window spans a data gap.') : null] : []));
   setSwipe(state.swipe); updateTimelineMarks();
 }
+function setCompareCompact(on) {
+  state.compareCompact = on; $('compare-card').classList.toggle('compact', on);
+  const btn = $('compare-collapse'); btn.setAttribute('aria-expanded', String(!on));
+  btn.setAttribute('aria-label', on ? 'Show comparison options' : 'Hide comparison options'); btn.textContent = on ? 'Options ▾' : 'Hide ▴';
+}
+$('compare-collapse').addEventListener('click', () => setCompareCompact(!state.compareCompact));
 $('compare-open').addEventListener('click', () => toggleCompare(!state.comparing));
 $('m-compare').addEventListener('click', () => toggleCompare(!state.comparing));
 $('compare-close').addEventListener('click', () => toggleCompare(false));
@@ -818,7 +864,7 @@ function renderDashboard() {
 
   const gaps = allGaps().filter(([a, b]) => dayNum(b) >= dayNum(state.dates[0] || a) && dayNum(a) <= dayNum(state.dates.at(-1) || b));
   const longest = gaps.reduce((m, [a, b]) => Math.max(m, daysBetween(a, b)), 0);
-  const unc = state.regions.filter(r => driverOf(r.feature) === 'uncertain').length;
+  const unc = state.regions.filter(r => !isKnownDriver(driverOf(r.feature))).length;
   const evSub = state.eventsStatus === 'ok' ? (unc ? `${unc} uncertain` : 'none uncertain') : state.eventsStatus === 'loading' ? 'loading outlines' : 'outlines unavailable';
   nodes.push(h('div', { class: 'tiles' },
     tile('Candidate change regions', isNum(s.n_events) ? String(s.n_events) : '—', evSub, { onclick: () => setView('regions') }),
@@ -840,9 +886,12 @@ function renderDashboard() {
     const max = Math.max(1e-9, ...changes.flatMap(c => [c.inc_km2, c.dec_km2].filter(isNum)));
     const bar = (v, color) => { const sp = h('span', {}); sp.style.width = `${isNum(v) ? v / max * 80 : 0}%`; sp.style.background = color; return sp; };
     nodes.push(h('div', {}, h('div', { class: 'row-between' }, h('span', { class: 'card-title' }, 'Change between passes'), h('span', { class: 'mono fine' }, 'km² · est.')),
-      h('div', { class: 'intervals' }, changes.map(c => h('div', { class: 'interval' },
-        h('span', { class: 'mono', style: 'font-size:11px' }, `${fmtShort(c.date_a)}→${fmtShort(c.date_b)}`),
-        h('div', { class: 'bars' }, h('div', {}, bar(c.inc_km2, '#D08770'), `▲ ${fmt(c.inc_km2)}`), h('div', {}, bar(c.dec_km2, '#5E81AC'), `▼ ${fmt(c.dec_km2)}`))))),
+      h('div', { class: 'intervals' }, changes.map(c => {
+        const spans = c.spans_gap === true || pairSpansGap(c.date_a, c.date_b, allGaps());
+        return h('div', { class: 'interval' },
+          h('span', { class: 'mono', style: 'font-size:11px' }, `${fmtShort(c.date_a)}→${fmtShort(c.date_b)}`, spans ? h('span', { class: 'gap-warn', title: typeof c.reason === 'string' && c.reason ? c.reason : 'A data gap falls between these two passes' }, ' ⚠ spans data gap') : null),
+          h('div', { class: 'bars' }, h('div', {}, bar(c.inc_km2, '#D08770'), `▲ ${fmt(c.inc_km2)}`), h('div', {}, bar(c.dec_km2, '#5E81AC'), `▼ ${fmt(c.dec_km2)}`)));
+      })),
       h('p', { class: 'fine', style: 'margin-top:8px;font-size:11.5px' }, '▲ got brighter · ▼ got darker. Brightness changes, not confirmed flood areas.')));
   }
   if (state.eventsStatus === 'ok') nodes.push(h('a', { class: 'btn', href: areaPath('events.geojson'), download: `${aoi.name}-events.geojson`, onclick: savedConfirm }, svgIcon(ICON.download, { size: 15 }), 'Download regions · GeoJSON'));
@@ -859,13 +908,16 @@ function updateWaterMarker() {
   const svg = $('water-chart');
   if (svg && state.summary) renderWaterChart(svg, waterEntries(state.summary), { gaps: allGaps(), currentDate: state.date });
 }
+function driverName(driver) { return driver === 'uncertain' ? 'uncertain' : isKnownDriver(driver) ? driver : `${driver} (unknown driver)`; }
 function driverChip(driver) {
-  const unc = driver === 'uncertain';
-  const chip = h('span', { class: `driver-chip${unc ? ' unc' : ''}` }, h('span', { class: 'mk' }), unc ? 'Uncertain ?' : driver);
+  const unc = !isKnownDriver(driver);
+  const chip = h('span', { class: `driver-chip${unc ? ' unc' : ''}` }, h('span', { class: 'mk' }), driver === 'uncertain' ? 'Uncertain ?' : unc ? `${driver} · unknown driver ?` : driver);
   if (!unc) { chip.style.borderColor = DRIVERS[driver] || '#D8DEE9'; chip.style.background = `${DRIVERS[driver] || '#D8DEE9'}38`; chip.firstChild.style.background = DRIVERS[driver] || '#D8DEE9'; }
   else chip.style.borderColor = '#D8DEE9';
   return chip;
 }
+/** An event's date pair spans a data gap: flagged by the API (spans_gap) or visible in the known gaps. */
+const spansGapOf = p => p?.spans_gap === true || pairSpansGap(p?.date_a, p?.date_b, allGaps());
 function renderRegions() {
   const bodyEl = $('regions-body');
   $('sheet-regions-tab').textContent = state.regions.length ? `Regions · ${state.regions.length}` : 'Regions';
@@ -886,15 +938,16 @@ function renderRegions() {
   bodyEl.replaceChildren(h('p', { class: 'fine', style: 'font-size:11.5px;line-height:1.5' }, 'Colours identify proposed drivers, not confirmed causes. Dashed means uncertain.'),
     h('div', { class: 'region-list' }, state.regions.map((r, pos) => {
       const d = driverOf(r.feature), p = r.feature.properties || {};
-      const mk = h('span', { class: `mk${d === 'uncertain' ? ' unc' : ''}` }); if (d !== 'uncertain') mk.style.background = DRIVERS[d] || '#D8DEE9';
+      const known = isKnownDriver(d);
+      const mk = h('span', { class: `mk${known ? '' : ' unc'}` }); if (known) mk.style.background = DRIVERS[d];
       return h('button', { type: 'button', class: 'region-item', onclick: () => showRegion(pos, true) }, mk,
-        h('span', { class: 'nm' }, d), h('span', { class: 'mono fine' }, `${r.id} · ${fmt(p.area_km2)} km²`));
+        h('span', { class: 'nm' }, driverName(d)), h('span', { class: 'mono fine' }, `${r.id} · ${fmt(p.area_km2)} km²${spansGapOf(p) ? ' · ⚠ gap' : ''}`));
     })));
 }
 function showRegion(pos, fly = false) {
   const r = state.regions[pos]; if (!r) return;
   state.selected = pos; highlightRegion();
-  const p = r.feature.properties || {}, e = explanationOf(r.feature), d = driverOf(r.feature), unc = d === 'uncertain';
+  const p = r.feature.properties || {}, e = explanationOf(r.feature), d = driverOf(r.feature), unc = !isKnownDriver(d);
   $('ev-index').textContent = `REGION ${r.id} · ${pos + 1} / ${state.regions.length}`;
   $('ev-prev').disabled = state.regions.length < 2; $('ev-next').disabled = state.regions.length < 2;
   const conf = isNum(e.confidence) ? Math.max(0, Math.min(1, e.confidence)) : null;
@@ -903,13 +956,14 @@ function showRegion(pos, fly = false) {
     'aria-valuetext': conf == null ? 'unavailable' : `${conf.toFixed(2)}, heuristic, not a probability` }, [0, 1, 2, 3, 4].map(i => h('span', { class: i < (segs || 0) ? 'on' : '' })));
   const days = validDate(p.date_a) && validDate(p.date_b) ? daysBetween(p.date_a, p.date_b) : null;
   const dir = p.direction === 'increase' ? 'brighter' : p.direction === 'decrease' ? 'darker' : null;
-  const because = (Array.isArray(e.because) ? e.because : []).filter(x => typeof x === 'string' && x);
-  const cant = Array.isArray(e.cant_tell) ? e.cant_tell : typeof e.cant_tell === 'string' && e.cant_tell ? [e.cant_tell] : [];
+  const because = asList(e.because), cant = asList(e.cant_tell); // string or list, both accepted
+  const gapWarn = spansGapOf(p);
   const fact = (k, v, sub) => h('div', {}, h('div', { class: 'k' }, k), h('div', { class: 'v' }, v), sub);
   $('event-detail').replaceChildren(
     h('div', {}, h('div', { class: 'row-gap' }, driverChip(d), h('span', { class: 'mono fine' }, 'PROPOSED DRIVER')),
       h('h2', { class: 'ev-title' }, unc ? 'No single cause fits these numbers' : (e.mechanism || 'No physical mechanism has been established.')),
-      h('p', { class: 'ev-sub' }, dir ? `This region got ${dir} in HH between the two passes.${unc ? ' The radar change is measured; its cause is uncertain.' : ''}` : 'Direction of change not recorded.')),
+      h('p', { class: 'ev-sub' }, dir ? `This region got ${dir} in HH between the two passes.${unc ? ' The radar change is measured; its cause is uncertain.' : ''}` : 'Direction of change not recorded.'),
+      gapWarn ? h('p', { class: 'gap-warn', style: 'margin-top:6px' }, `⚠ Spans a data gap${typeof p.reason === 'string' && p.reason ? `: ${p.reason}` : ''}. The change may have happened any time in a longer window than one revisit.`) : null),
     h('div', { id: 'ev-story', class: 'ev-story', 'aria-live': 'polite' }, h('div', { class: 'ev-story-h' }, `How ${r.id} unfolded`),
       h('p', { class: 'status-line' }, `Reading ${r.id} across every analysed pass…`)),
     h('div', { class: 'facts' },
@@ -922,7 +976,7 @@ function showRegion(pos, fly = false) {
       h('div', { class: 'fine', style: 'font-size:11.5px;margin-top:6px' }, unc || !conf ? 'No rule gave a clear answer, so no confidence is claimed.' : 'A rule-based score from the explainer’s checks. Not a probability.')),
     h('div', {}, h('div', { style: 'font-size:13px;font-weight:500;margin-bottom:8px' }, 'Because…'),
       because.length ? h('div', { style: 'display:flex;flex-direction:column;gap:8px' }, because.map(b => h('div', { class: 'li' }, svgIcon(ICON.check, { stroke: '#88C0D0', width: 2.4 }),
-        h('span', {}, b, ' ', h('span', { class: 'mono', style: 'font-size:10px;color:var(--n8)' }, '· MEASURED')))))
+        h('span', {}, b, ' ', h('span', { class: 'mono', style: 'font-size:10px;color:var(--n8)' }, `· ${measuredTag()}`)))))
         : h('p', { class: 'status-line' }, 'No measured evidence favours a single cause.')),
     h('div', { class: 'cant' }, h('div', { class: 'cant-h' }, svgIcon(ICON.warn, { stroke: '#D08770' }), 'What radar can’t tell us'),
       h('ul', {}, (cant.length ? cant : ['The cause of a brightness change cannot be confirmed from radar brightness alone.']).map(c => h('li', {}, c)))),
@@ -997,26 +1051,31 @@ function placeMarker(lng, lat, bad) {
   state.marker.setLngLat([lng, lat]);
   state.marker.getElement().classList.toggle('bad', !!bad); // outside the data: orange × instead of the dot
 }
+/** Hide the spot card and give the side panel back - but only if loadSpot() was the one that collapsed it. */
+function hideSpotPanel() {
+  $('spot-panel').hidden = true;
+  if (state.spotCollapsed) { state.spotCollapsed = false; setCollapsed(false); }
+}
 function closeSpot() {
-  $('spot-panel').hidden = true; state.series = null; state.marker?.remove(); state.marker = null;
-  // loadSpot() collapses the side panel on desktop to make room for this card; restore it once the card
-  // closes instead of leaving the layer list/AOI info permanently hidden behind the icon rail with no
-  // obvious reason why (previously: click the map once, lose the whole left panel until you notice and
-  // click the small rail icon to bring it back).
-  if (!matchMedia('(max-width: 760px)').matches) setCollapsed(false);
+  ++state.pointGeneration; // a response still in flight must not repaint a card the user closed
+  state.series = null; state.seriesCp = null; state.spotPending = null;
+  state.marker?.remove(); state.marker = null;
+  hideSpotPanel(); renderVerdict();
 }
 $('spot-close').addEventListener('click', closeSpot);
-async function loadSpot(lon, lat, feature) {
+/** opts.cpId: opened from a check point (keeps the side panel open so the check card stays visible, and enables the verdict). */
+async function loadSpot(lon, lat, feature, opts = {}) {
   const generation = state.generation, request = ++state.pointGeneration, aoi = state.aoi;
   placeMarker(lon, lat, false);
   const inside = feature ? state.regions.find(r => r.idx === Number(feature.properties?._idx)) : null;
   $('spot-panel').hidden = false; $('spot-csv').hidden = true; $('series-chart').replaceChildren();
   $('spot-status').textContent = `${lonLat(lon, lat)} · loading…`;
-  if (!matchMedia('(max-width: 760px)').matches) setCollapsed(true);
+  state.series = null; state.seriesCp = null; state.spotPending = opts.cpId || null; renderVerdict();
+  if (!isMobile() && !opts.cpId && !body.classList.contains('panels-collapsed')) { setCollapsed(true); state.spotCollapsed = true; }
   try {
     const series = await getJSON(areaPath(`series?lon=${encodeURIComponent(lon)}&lat=${encodeURIComponent(lat)}`, aoi));
     if (generation !== state.generation || request !== state.pointGeneration) return;
-    state.series = series;
+    state.series = series; state.seriesCp = opts.cpId || null; state.spotPending = null; renderVerdict();
     renderChart($('series-chart'), series, { highlightDate: state.date, gaps: allGaps() });
     const n = (series.dates || []).length;
     $('spot-status').textContent = `${lonLat(lon, lat)}${inside ? ` · inside ${inside.id}` : ''} · ${n} pass${n === 1 ? '' : 'es'}`;
@@ -1024,19 +1083,176 @@ async function loadSpot(lon, lat, feature) {
     $('spot-csv').setAttribute('download', `${aoi.name}-spot.csv`); $('spot-csv').hidden = false;
   } catch (error) {
     if (generation !== state.generation || request !== state.pointGeneration) return;
+    state.spotPending = null;
+    const message = spotErrorMessage(error);
     if (error.status === 404) {
-      $('spot-panel').hidden = true; placeMarker(lon, lat, true);
-      toast('warn', 'That spot is outside the radar swath, so there’s no data there. Click inside the area’s data.', [], `outside|${lon}|${lat}`);
+      hideSpotPanel(); placeMarker(lon, lat, true); // panel restored on this path too
+      toast('warn', message, [], `outside|${lon}|${lat}`);
     } else {
-      $('spot-status').textContent = `Could not load this location: ${error.message}`;
+      $('spot-status').textContent = message; // card stays open with the error; closing it restores the panel
+    }
+    renderVerdict();
+  }
+}
+
+/* ---------------- flood check points ---------------- */
+// Candidate places (from preview images, not from this app's own logic) where the user can look at the
+// app's water / change layers and the spot chart to see whether the app finds the same thing.
+// Source: aoi.checkpoints (see checkpointsOf() in common.js for the accepted shape).
+const CP_NOTE = 'Candidate from preview images — use these views to see whether the app’s own water/change logic finds it. If the spot chart shows the drop but the water/change layers don’t, it’s an app-logic issue; if the chart shows no drop, it’s a data issue.';
+const CP_MAP_IDS = ['cp-fill', 'cp-line', 'cp-sel-line', 'cp-pin', 'cp-sel-pin'];
+const cpById = id => state.checkpoints.find(c => c.id === id) || null;
+function drawCheckpoints() {
+  state.cpMarkers.forEach(m => m.remove()); state.cpMarkers = [];
+  if (!state.ready) return;
+  const map = state.map;
+  const boxes = { type: 'FeatureCollection', features: state.checkpoints.map(c => ({ type: 'Feature', properties: { id: c.id }, geometry: { type: 'Polygon', coordinates: [bboxRing(c.bbox)] } })) };
+  const pins = { type: 'FeatureCollection', features: state.checkpoints.map(c => ({ type: 'Feature', properties: { id: c.id }, geometry: { type: 'Point', coordinates: c.point } })) };
+  if (map.getSource('cp-boxes')) { map.getSource('cp-boxes').setData(boxes); map.getSource('cp-pins').setData(pins); }
+  else {
+    map.addSource('cp-boxes', { type: 'geojson', data: boxes }); map.addSource('cp-pins', { type: 'geojson', data: pins });
+    const none = ['==', ['get', 'id'], ''];
+    map.addLayer({ id: 'cp-fill', type: 'fill', source: 'cp-boxes', paint: { 'fill-color': CP_COLOR, 'fill-opacity': 0.07 } });
+    map.addLayer({ id: 'cp-line', type: 'line', source: 'cp-boxes', paint: { 'line-color': CP_COLOR, 'line-width': 2, 'line-dasharray': [5, 3] } });
+    map.addLayer({ id: 'cp-sel-line', type: 'line', source: 'cp-boxes', filter: none, paint: { 'line-color': '#ECEFF4', 'line-width': 3.5, 'line-dasharray': [5, 3] } });
+    map.addLayer({ id: 'cp-pin', type: 'circle', source: 'cp-pins', paint: { 'circle-radius': 6, 'circle-color': CP_COLOR, 'circle-stroke-color': '#ECEFF4', 'circle-stroke-width': 2 } });
+    map.addLayer({ id: 'cp-sel-pin', type: 'circle', source: 'cp-pins', filter: none, paint: { 'circle-radius': 11, 'circle-color': 'rgba(0,0,0,0)', 'circle-stroke-color': '#ECEFF4', 'circle-stroke-width': 2.5 } });
+  }
+  for (const c of state.checkpoints) {
+    // Numbered DOM label at the box's north-west corner (like the old per-region labels, but one per check point).
+    const el = h('button', { type: 'button', class: 'cp-label mono', 'aria-label': `Check point ${c.rank}: ${c.name}`, onclick: event => { event.stopPropagation(); selectCheckpoint(c.id); } }, String(c.rank));
+    state.cpMarkers.push(new maplibregl.Marker({ element: el, anchor: 'bottom-left' }).setLngLat([c.bbox[0], c.bbox[3]]).addTo(map));
+  }
+  applyCheckpointVisibility(); highlightCheckpoint();
+}
+function applyCheckpointVisibility() {
+  if (state.ready) for (const id of CP_MAP_IDS) if (state.map.getLayer(id)) state.map.setLayoutProperty(id, 'visibility', state.cpOn ? 'visible' : 'none');
+  state.cpMarkers.forEach(m => { m.getElement().style.display = state.cpOn ? '' : 'none'; });
+  $('cp-switch').setAttribute('aria-pressed', String(state.cpOn));
+}
+function highlightCheckpoint() {
+  const id = state.cpSelected || '';
+  if (state.ready) for (const layer of ['cp-sel-line', 'cp-sel-pin']) if (state.map.getLayer(layer)) state.map.setFilter(layer, ['==', ['get', 'id'], id]);
+  state.checkpoints.forEach((c, i) => state.cpMarkers[i]?.getElement().classList.toggle('sel', c.id === state.cpSelected));
+}
+function setCheckpointsOn(on) { state.cpOn = on; applyCheckpointVisibility(); }
+$('cp-switch').addEventListener('click', () => setCheckpointsOn(!state.cpOn));
+/** Select a check point (null clears): fly to its box (jump when reduced motion is on) and open its check card. */
+function selectCheckpoint(id) {
+  const c = id == null ? null : cpById(id);
+  state.cpSelected = c ? c.id : null;
+  if (c && !state.cpOn) setCheckpointsOn(true);
+  if (c) { // the card lives in the side panel: make sure it is visible
+    if (isMobile()) { setSheet('layers'); openSheet(); } else if (body.classList.contains('panels-collapsed')) { state.spotCollapsed = false; setCollapsed(false); }
+  }
+  highlightCheckpoint(); renderCheckpoints(); renderVerdict();
+  const bounds = c && bboxBounds(c.bbox);
+  if (bounds && state.ready) state.map.fitBounds(bounds, { padding: fitPadding(), duration: ms(700), maxZoom: 14 });
+  if (c) $('cp-list').querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' });
+}
+function renderCheckpoints() {
+  const list = state.checkpoints;
+  $('cp-section').hidden = !list.length;
+  if (!list.length) { $('cp-list').replaceChildren(); $('cp-card').replaceChildren(); $('cp-card').hidden = true; return; }
+  $('cp-switch').setAttribute('aria-pressed', String(state.cpOn));
+  $('cp-list').replaceChildren(...list.map(c => {
+    const line = checkpointRealCheckLine(c) || checkpointEvidenceLine(c);
+    return h('button', { type: 'button', class: 'cp-item', 'aria-pressed': String(c.id === state.cpSelected), onclick: () => selectCheckpoint(c.id) },
+      h('span', { class: 'cp-rank mono' }, String(c.rank)),
+      h('span', { class: 'cp-main' }, h('span', { class: 'cp-name' }, c.name, c.country ? h('span', { class: 'dim' }, ` · ${c.country}`) : null), line ? h('span', { class: 'cp-ev' }, line) : null),
+      (b => h('span', { class: `badge ${b.cls}` }, b.text))(checkpointBadge(c.status)));
+  }));
+  renderCpCard();
+}
+/** Water layer, side by side on the two water dates (or just the later date when a side-by-side is not possible). */
+function cpShowWater(c) {
+  const [d1, d2] = c.waterDates || [];
+  if (!d1) return;
+  if (!layerAvailable('water')) { toast('info', 'The water layer is not available for this area yet.'); return; }
+  const have = d => state.dates.includes(d);
+  setLayer('water');
+  if (have(d1) && have(d2) && d1 !== d2) { toggleCompare(true, { left: d1, right: d2, layer: 'water' }); return; }
+  if (have(d2)) {
+    if (state.comparing) toggleCompare(false);
+    selectDate(d2);
+    toast('info', `${fmtDate(d1)} is not a pass in this dataset, so no side-by-side is possible. Showing water on ${fmtDate(d2)} only.`);
+  } else toast('warn', `Neither ${fmtDate(d1)} nor ${fmtDate(d2)} is a pass in this dataset, so the map was not moved.`);
+}
+/** One honest sentence about whether the change layer is the pair this check point asks about. */
+function cpChangeNote(c) {
+  if (!c.changePair) return '';
+  const [a, b] = c.changePair, pair = changePair(), want = `${fmtShort(a)}→${fmtShort(b)}`;
+  if (!layerAvailable('change')) return `The change layer is not available for this area yet (this check point asks about ${want}).`;
+  if (!pair) return `The change layer’s date pair is not reported, so it cannot be confirmed to cover ${want}.`;
+  return pair[0] === a && pair[1] === b ? `The change layer covers ${want}.` : `Change layer covers ${fmtShort(pair[0])}→${fmtShort(pair[1])}, not ${want}.`;
+}
+function cpShowChange(c) {
+  if (!layerAvailable('change')) { toast('info', 'The change layer is not available for this area yet.'); return; }
+  setLayer('change');
+  const note = cpChangeNote(c);
+  if (/not /.test(note)) toast('warn', note);
+}
+function cpOpenSpot(c) {
+  const [lon, lat] = c.point;
+  if (state.ready && !state.map.getBounds().contains([lon, lat])) state.map.easeTo({ center: [lon, lat], duration: ms(500) });
+  loadSpot(lon, lat, null, { cpId: c.id });
+}
+function renderCpCard() {
+  const host = $('cp-card'), c = cpById(state.cpSelected);
+  host.hidden = !c; if (!c) { host.replaceChildren(); return; }
+  const ev = c.evidence, s2b = ev.s2_before || {}, s2a = ev.s2_after || {};
+  const facts = [
+    isNum(ev.nisar_dark_km2) ? ['Radar darker area', `${fmt(ev.nisar_dark_km2)} km²${isNum(ev.nisar_drop_pct) ? ` (${fmt(ev.nisar_drop_pct, 0)}% drop)` : ''}`] : null,
+    isNum(s2b.water_km2) ? [`Sentinel-2 water${validDate(s2b.date) ? ` · ${fmtShort(s2b.date)}` : ''}`, `${fmt(s2b.water_km2)} km²`] : null,
+    isNum(s2a.water_km2) ? [`Sentinel-2 water${validDate(s2a.date) ? ` · ${fmtShort(s2a.date)}` : ''}`, `${fmt(s2a.water_km2)} km²${isNum(ev.s2_after_clear_pct) ? ` · ${fmt(ev.s2_after_clear_pct, 0)}% clear` : ''}`] : null,
+  ].filter(Boolean);
+  const dates = c.waterDates, change = c.changePair;
+  const waterWhy = !dates ? 'No water dates for this check point' : !layerAvailable('water') ? 'Water layer not available yet' : '';
+  const changeWhy = !change ? 'No change pair for this check point' : !layerAvailable('change') ? 'Change layer not available yet' : '';
+  const btn = (label, onclick, disabled, why, primary) => h('button', { type: 'button', class: `btn${primary ? ' btn-p' : ''}`, onclick, disabled: !!disabled, title: why || null }, label);
+  const changeNote = cpChangeNote(c);
+  host.replaceChildren(
+    h('div', { class: 'row-between' }, h('span', { class: 'eyebrow' }, `Check ${c.rank} · ${c.name}`),
+      h('button', { type: 'button', class: 'ibtn sm', 'aria-label': 'Close check card', onclick: () => selectCheckpoint(null) }, svgIcon('M6 6l12 12M18 6L6 18', { size: 13, width: 2 }))),
+    h('div', { class: 'row-gap' }, (b => h('span', { class: `badge ${b.cls}` }, b.text))(checkpointBadge(c.status)), h('span', { class: 'badge b-est' }, 'Estimate'),
+      c.country ? h('span', { class: 'mono fine' }, c.country) : null),
+    facts.length ? h('div', { class: 'cp-facts' }, facts.map(([k, v]) => h('div', {}, h('span', { class: 'k' }, k), h('span', { class: 'mono' }, v)))) : null,
+    typeof ev.note === 'string' && ev.note ? h('p', { class: 'cp-text' }, ev.note) : null,
+    checkpointRealCheckLine(c) ? h('p', { class: 'cp-text' }, h('strong', {}, checkpointRealCheckLine(c))) : null,
+    h('div', { class: 'cp-actions' },
+      btn(dates ? `Water: ${fmtShort(dates[0])} vs ${fmtShort(dates[1])}` : 'Water layer', () => cpShowWater(c), waterWhy, waterWhy, true),
+      btn(change ? `Change ${fmtShort(change[0])}→${fmtShort(change[1])}` : 'Change layer', () => cpShowChange(c), changeWhy, changeWhy),
+      btn('Spot chart at point', () => cpOpenSpot(c), false, '')),
+    changeNote ? h('p', { class: `cp-text${/not /.test(changeNote) ? ' gap-warn' : ''}` }, changeNote) : null,
+    c.expect ? h('p', { class: 'cp-text' }, h('strong', {}, 'Expect: '), c.expect) : null,
+    c.recoveryDate ? h('p', { class: 'cp-text' }, h('strong', {}, 'Recovery check: '), `${fmtDate(c.recoveryDate)}${state.dates.includes(c.recoveryDate) ? ' (a pass here; step to it on the timeline)' : ' (not a pass in this dataset)'}`) : null,
+    typeof c.source === 'string' && c.source ? h('p', { class: 'cp-text dim' }, h('strong', {}, 'Source: '), c.source) : null,
+    h('div', { id: 'cp-verdict', class: 'cp-verdict', role: 'status' }),
+    h('p', { class: 'cp-text cp-note' }, CP_NOTE));
+  renderVerdict();
+}
+/** Single-pixel HH delta at the check point, once the spot chart opened from this check point has loaded. */
+function renderVerdict() {
+  const c = cpById(state.cpSelected);
+  let nodes = [];
+  if (c && c.waterDates) {
+    const [d0, d1] = c.waterDates;
+    if (state.spotPending === c.id) nodes = [h('span', { class: 'dim' }, 'Measuring…')];
+    else if (state.series && state.seriesCp === c.id) {
+      const v = checkpointVerdict(state.series, d0, d1);
+      nodes = [h('div', { class: 'mono verdict-line' }, `Measured here: ΔHH = ${fmtDeltaDb(v.delta)}`),
+        h('div', { class: `verdict-label v-${v.status}` }, verdictLabel(v)),
+        h('div', { class: 'fine' }, `Single-pixel reading at the check point (HH on ${fmtShort(d1)} minus HH on ${fmtShort(d0)}), not an area average.`)];
     }
   }
+  for (const id of ['cp-verdict', 'spot-verdict']) $(id)?.replaceChildren(...nodes);
 }
 
 /* ---------------- panels & mobile sheet ---------------- */
 function setCollapsed(on) { body.classList.toggle('panels-collapsed', on); $('rail').hidden = !on; }
-$('collapse-left').addEventListener('click', () => setCollapsed(true));
-document.querySelectorAll('[data-open-left]').forEach(el => el.addEventListener('click', () => setCollapsed(false)));
+// A manual collapse/expand overrides the automatic one made by loadSpot(), so closing the spot card won't undo the user's choice.
+$('collapse-left').addEventListener('click', () => { state.spotCollapsed = false; setCollapsed(true); });
+document.querySelectorAll('[data-open-left]').forEach(el => el.addEventListener('click', () => { state.spotCollapsed = false; setCollapsed(false); }));
 $('rail-outlines').addEventListener('click', () => setOutlines(!state.outlines));
 $('show-events').addEventListener('click', () => setOutlines(!state.outlines));
 $('m-outlines').addEventListener('click', () => setOutlines(!state.outlines));
@@ -1049,12 +1265,20 @@ function openSheet(open = true) {
 }
 function setSheet(name, sync = true) {
   body.dataset.sheet = name;
-  document.querySelectorAll('[data-sheet-tab]').forEach(el => el.setAttribute('aria-selected', String(el.dataset.sheetTab === name)));
+  // roving tabindex: only the selected tab is in the tab order; arrows move between tabs (handler below)
+  document.querySelectorAll('[data-sheet-tab]').forEach(el => { const on = el.dataset.sheetTab === name; el.setAttribute('aria-selected', String(on)); el.tabIndex = on ? 0 : -1; });
   if (!sync) return;
   if (name === 'findings') setView('findings');
   if (name === 'regions' && state.view === 'findings') { setView(state.selected >= 0 ? 'evidence' : 'regions'); renderRegions(); }
 }
-document.querySelectorAll('[data-sheet-tab]').forEach(el => el.addEventListener('click', () => { setSheet(el.dataset.sheetTab); openSheet(); }));
+document.querySelectorAll('[data-sheet-tab]').forEach((el, i, tabs) => {
+  el.addEventListener('click', () => { setSheet(el.dataset.sheetTab); openSheet(); });
+  el.addEventListener('keydown', event => {
+    const move = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+    if (event.key === 'Home' || event.key === 'End') { event.preventDefault(); const t = tabs[event.key === 'Home' ? 0 : tabs.length - 1]; t.focus(); t.click(); }
+    else if (move) { event.preventDefault(); const t = tabs[(i + move + tabs.length) % tabs.length]; t.focus(); t.click(); }
+  });
+});
 $('sheet-handle').addEventListener('click', () => openSheet(!body.classList.contains('sheet-open')));
 function renderMobilePeak() {
   const el = $('m-peak'), peak = peakWater(state.summary);
@@ -1073,15 +1297,25 @@ function renderAreaHeader() {
   $('track-info').textContent = aoi ? trackLine(aoi) : '';
   $('area-story').textContent = aoi?.story || '';
   const badge = $('area-badge');
-  const ready = !!state.summary, none = !state.dates.length;
-  badge.className = `badge ${ready ? 'b-ok' : 'b-proc'}`;
-  badge.replaceChildren(...(ready ? [svgIcon(ICON.check, { size: 10, width: 3 }), 'Ready'] : [none ? 'No passes' : 'Processing']));
-  $('m-area-dot').style.background = ready ? 'var(--n14)' : 'var(--n9)';
+  const ready = !!state.summary, none = !state.dates.length, failed = !ready && !none && state.summaryStatus === 'error';
+  badge.className = `badge ${ready ? 'b-ok' : failed ? 'b-err' : 'b-proc'}`;
+  badge.title = failed ? `Findings could not be loaded${state.summaryError ? `: ${state.summaryError}` : ''}` : '';
+  badge.replaceChildren(...(ready ? [svgIcon(ICON.check, { size: 10, width: 3 }), 'Ready'] : [none ? 'No passes' : failed ? 'Error' : 'Processing']));
+  $('m-area-dot').style.background = ready ? 'var(--n14)' : failed ? 'var(--n11)' : 'var(--n9)';
+  renderLimits();
   $('area-badges').replaceChildren(...(state.dates.length ? [h('span', { class: 'badge b-ext' }, `${state.dates.length} passes`),
     h('span', { class: 'badge b-ext' }, `${fmtShort(state.dates[0])} → ${fmtDate(state.dates.at(-1))}`)] : []));
 }
+/** availability.limitations (top level, plus the selected layer's) - fetched by the API but previously never shown. */
+function renderLimits() {
+  const host = $('area-limits');
+  const list = v => (v && typeof v === 'object' && !Array.isArray(v) ? asList(Object.values(v)) : asList(v));
+  const items = [...new Set([...list(state.availability?.limitations), ...list(state.availability?.layers?.[state.layer]?.limitations)])];
+  host.hidden = !items.length;
+  host.replaceChildren(...(items.length ? [h('summary', {}, 'Limits of this data'), h('ul', {}, items.map(t => h('li', {}, t)))] : []));
+}
 function rerenderArea() {
-  renderAreaHeader(); renderLayerLists(); renderLegend(); renderTimeline(); renderDashboard(); renderRegions(); renderHud(); renderMobilePeak();
+  renderAreaHeader(); renderCheckpoints(); renderLayerLists(); renderLegend(); renderTimeline(); renderDashboard(); renderRegions(); renderHud(); renderMobilePeak();
   if (state.comparing) renderCompare();
 }
 async function selectArea(name) {
@@ -1089,6 +1323,7 @@ async function selectArea(name) {
   pause(); hideToast(); closeSpot(); if (state.comparing) toggleCompare(false);
   const generation = ++state.generation; ++state.pointGeneration;
   state.aoi = aoi; $('aoi').value = name; $('m-aoi').value = name;
+  state.checkpoints = checkpointsOf(aoi); state.cpSelected = null; // each AOI record may carry its own flood check points
   state.na = new Set(); hideNaOverlay();
   state.summary = null; state.summaryStatus = 'loading'; state.series = null; state.selected = -1;
   state.events = { type: 'FeatureCollection', features: [] }; state.regions = []; state.eventsStatus = 'none';
@@ -1098,7 +1333,7 @@ async function selectArea(name) {
   state.outlines = PERIOD_LAYERS.includes(state.layer);
   $('hud-cursor').textContent = '';
   state.availability = null;
-  setView('findings'); rerenderArea(); refreshMaps(); eventLayers(); fitArea(); preloadDates();
+  setView('findings'); rerenderArea(); refreshMaps(); eventLayers(); drawCheckpoints(); fitArea(); preloadDates();
   // Loaded independently of the summary: capability-driven layer gating must not wait on (or
   // require) a built summary, and a failed fetch falls back to layerAvailability()'s heuristic
   // rather than wrongly claiming every derived layer is ready.
@@ -1111,7 +1346,7 @@ async function selectArea(name) {
       if (generation !== state.generation) return;
       state.availability = null;
     }
-    renderLayerLists(); renderLegend();
+    renderLayerLists(); renderLegend(); renderAreaHeader(); renderCheckpoints(); renderHud();
   })();
   (async () => {
     if (state.ranges[name]) return;
@@ -1149,84 +1384,118 @@ async function goDance(name, date) {
   setLayer('hh'); setOutlines(true);
   if (date) selectDate(date);
 }
-/** Jump to a named evidence point (see SITES): same as "Explore in Dance" but also centers the map on the
-  * point and opens its real per-pixel time series, so the external optical cross-check can be checked here. */
-async function goSite(name, site) {
+/** Story -> Dance for one flood check point: same as "Explore in Dance", then selects that check point (map box,
+  * check card) on its later water date and opens the spot chart at its pin, so the claim can be checked directly. */
+async function goCheckpoint(name, id) {
   showTab('dance');
   if (state.aoi?.name !== name) await selectArea(name);
+  const c = cpById(id);
+  if (!c) return;
   setLayer('hh'); setOutlines(false);
-  if (site.date) selectDate(site.date);
-  if (state.ready) state.map.easeTo({ center: [site.lon, site.lat], zoom: Math.max(state.map.getZoom(), 12), duration: ms(500) });
-  loadSpot(site.lon, site.lat);
+  if (c.waterDates && state.dates.includes(c.waterDates[1])) selectDate(c.waterDates[1]);
+  selectCheckpoint(c.id);
+  cpOpenSpot(c);
+}
+}
+function storyThumb(aoi, dates) {
+  // Real HH tiles for the LAST pass, framed on the AOI bbox (tiles outside the data return 204 and stay empty).
+  // Independent of the summary on purpose: the thumbnail is built once per AOI, so tile requests are not
+  // repeated every time findings arrive or the area is switched.
+  const thumbDate = dates.at(-1);
+  const t = Array.isArray(aoi.bbox) && aoi.bbox.length === 4 && aoi.bbox.every(Number.isFinite) ? tilesForBbox(aoi.bbox) : null;
+  const thumb = h('div', { class: 'thumb' });
+  if (!t) return thumb;
+  const svg = document.createElementNS(SVGNS, 'svg');
+  for (const [k, v] of Object.entries({ viewBox: t.view.join(' '), preserveAspectRatio: 'xMidYMid slice', width: '100%', height: '100%', role: 'img',
+    'aria-label': `HH radar of ${titleCase(aoi.name)} on ${fmtDate(thumbDate)}` })) svg.setAttribute(k, String(v));
+  for (const tl of t.tiles) {
+    const img = document.createElementNS(SVGNS, 'image');
+    for (const [k, v] of Object.entries({ x: tl.px, y: tl.py, width: 256.6, height: 256.6, preserveAspectRatio: 'none' })) img.setAttribute(k, String(v));
+    // Deferred to idle time so the actively-viewed AOI's own tiles win the race for the tile server.
+    const href = `${BASE}/${encodeURIComponent(aoi.name)}/tiles/hh/${encodeURIComponent(thumbDate)}/${t.z}/${tl.x}/${tl.y}.png`;
+    const setHref = () => img.setAttribute('href', href);
+    if (window.requestIdleCallback) requestIdleCallback(setHref, { timeout: 2000 }); else setTimeout(setHref, 300);
+    svg.append(img);
+  }
+  thumb.append(svg, h('span', { class: 'lbl mono' }, `HH · ${fmtDate(thumbDate)}`));
+  return thumb;
+}
+/** Static skeleton of one chapter (thumbnail included); the parts that depend on the summary are filled by updateChapter(). */
+function buildChapter(aoi, i) {
+  const dates = [...new Set(aoi.dates.filter(validDate))].sort();
+  const refs = { aoi, dates, thumb: storyThumb(aoi, dates), badge: h('span', { class: 'badge b-proc' }), media: h('div', {}), lede: h('p', { class: 'ch-lede' }),
+    peak: h('div', {}), claims: h('div', { class: 'claims' }), ctaBtn: h('button', { type: 'button', class: 'btn btn-p lg' }, 'Explore in Dance'), ctaNote: h('span', { class: 'mono fine', style: 'font-size:11px' }), sites: h('div', {}) };
+  refs.section = h('section', { class: 'chapter', 'aria-labelledby': `ch-${aoi.name}` },
+    h('div', { class: 'rule-head' }, h('span', { class: 'num' }, String(i + 1).padStart(2, '0')), h('i'), refs.badge),
+    h('article', {},
+      h('div', { class: 'ch-media' }, refs.thumb, refs.media),
+      h('div', { class: 'ch-text' },
+        h('div', {}, h('div', { class: 'mono ch-meta' }, `${titleCase(aoi.name)} · ${trackLine(aoi).replace(' · 12-DAY', '')} · ${fmtShort(dates[0])} → ${fmtDate(dates.at(-1))}`),
+          h('h3', { id: `ch-${aoi.name}`, class: 'ch-title' }, titleCase(aoi.name)), refs.lede),
+        refs.peak, refs.claims, refs.sites, h('div', { class: 'ch-cta' }, refs.ctaBtn, refs.ctaNote))));
+  return refs;
+}
+/** Refresh badge, veil, steps, claims and CTA of a chapter. Never touches the thumbnail, so no tile is re-requested. */
+function updateChapter(refs) {
+  const { aoi, dates, thumb } = refs, summary = state.summaryCache.get(aoi.name);
+  const failed = !summary && aoi.name === state.aoi?.name && state.summaryStatus === 'error';
+  const steps = storySteps(summary), peak = peakWater(summary), tag = measuredTag(), prov = provenance();
+  const fd = new Set(dates.map(d => d.slice(0, 4))).size > 1 ? fmtDate : fmtShort; // show the year when the passes span two
+  refs.badge.className = `badge ${summary ? 'b-ok' : failed ? 'b-err' : 'b-proc'}`;
+  refs.badge.textContent = summary ? 'Ready' : failed ? 'Error' : 'Processing';
+  thumb.querySelector('.veil')?.remove();
+  if (!summary) thumb.append(h('div', { class: 'veil mono' }, failed ? 'FINDINGS FAILED TO LOAD' : 'RAW IMAGES READY · FINDINGS PENDING'));
+  const stepBtns = [['Before', steps.before], ['Peak water', steps.peak], ['After', steps.after]].filter(([, d]) => d)
+    .map(([k, d], n) => h('button', { type: 'button', class: `step${k === 'Peak water' ? ' peak-step' : ''}`, onclick: () => goDance(aoi.name, d) },
+      h('span', { class: 'k' }, `${n + 1} · ${k}`), h('span', { class: 'd' }, fd(d))));
+  refs.media.replaceChildren(...(stepBtns.length ? [h('div', { class: 'eyebrow', style: 'margin-top:6px' }, 'Guided · tap a step to set the map'), h('div', { class: 'steps' }, stepBtns)] : []));
+  const s = dates.length === 1 ? '' : 'es';
+  const what = prov === 'real' ? `NISAR L-band pass${s}` : prov === 'synthetic' ? `synthetic radar-like pass${s} (demo data, not NISAR observations)` : `pass${s} (source unverified)`;
+  refs.lede.textContent = `${dates.length} ${what} over this area, from ${fmtDate(dates[0])} to ${fmtDate(dates.at(-1))}.`;
+  const claims = [];
+  if (summary && peak && steps.before) {
+    const after = steps.after ? `, and was ${fmt(summary.water_km2[steps.after])} km² by ${fd(steps.after)}` : '';
+    claims.push(h('div', { class: 'claim c-meas' }, h('span', { class: 'tag c8' }, `● ${tag}`),
+      h('span', {}, `Estimated open water went from ${fmt(summary.water_km2[steps.before])} km² on ${fd(steps.before)} to ${fmt(peak.value)} km² on ${fd(peak.date)}${after}.`)));
+  }
+  if (summary && isNum(summary.n_events)) claims.push(h('div', { class: 'claim c-meas' }, h('span', { class: 'tag c8' }, `● ${tag}`),
+    h('span', {}, `${summary.n_events} candidate change region${summary.n_events === 1 ? '' : 's'} passed the brightness-change checks.`)));
+  if (!summary) claims.push(h('div', { class: 'claim c-meas', style: 'opacity:.7' }, h('span', { class: 'tag c8' }, `● ${tag}`), h('span', { class: 'dim' }, failed ? 'Findings could not be loaded. Nothing measured is shown.' : 'Pending. Nothing measured is shown yet.')));
+  if (aoi.story) claims.push(h('div', { class: 'claim c-ext' }, h('span', { class: 'tag' }, '↗ CONTEXT'), h('span', {}, aoi.story)));
+  refs.claims.replaceChildren(...claims);
+  refs.peak.replaceChildren(...(peak ? [h('div', { class: 'ch-peak' }, h('div', {}, h('div', { class: 'peak-label' }, 'Peak open water'),
+      h('div', { class: 'peak' }, h('span', { class: 'num' }, fmt(peak.value, peak.value >= 100 ? 0 : 1)), h('span', { class: 'unit' }, 'km²'))),
+      h('div', { style: 'display:flex;flex-direction:column;align-items:flex-start;gap:6px' }, h('span', { class: 'badge b-est' }, 'Estimate'),
+        h('span', { class: 'mono fine', style: 'font-size:12px' }, `ON ${fmtDate(peak.date)}${peak.ratio ? ` · ${peak.ratio.toFixed(1)}× ${fmtShort(peak.first)}` : ''}`)))]
+    : !summary ? [h('div', { class: 'ch-pending' }, h('div', {}, h('strong', {}, failed ? 'Findings could not be loaded' : 'Findings are still processing'), h('p', {}, 'We show no numbers until they are ready. You can already scrub the raw radar images.')))] : []));
+  refs.peak.hidden = !refs.peak.childNodes.length;
+  const openDate = steps.peak || dates[0];
+  refs.ctaBtn.onclick = () => goDance(aoi.name, openDate);
+  refs.ctaNote.textContent = `OPENS AT ${fmtShort(openDate)} · HH · OUTLINES ON`;
+  // Flood check points (config.py, same list as the Dance tab): rough preview/Sentinel-2 candidates, each with its
+  // recorded real-data check, so the Story never presents an unverified point as confirmed.
+  const cps = checkpointsOf(aoi);
+  refs.sites.replaceChildren(...(cps.length ? [h('div', { class: 'sites' },
+    h('div', { class: 'eyebrow', style: 'margin-top:4px' }, 'Flood check points · candidates, checked against real NISAR'),
+    cps.map(c => { const b = checkpointBadge(c.status), ev = checkpointEvidenceLine(c);
+      return h('button', { type: 'button', class: 'site', onclick: () => goCheckpoint(aoi.name, c.id) },
+        h('span', { class: 'k' }, `${c.rank} · ${c.name} `, h('span', { class: `badge ${b.cls}` }, b.text)),
+        h('span', { class: 'd' }, checkpointRealCheckLine(c) || 'Not yet checked against real data'),
+        ev ? h('span', { class: 'd s2' }, `First look: ${ev} (rough, from preview images)`) : null); }))] : []));
+  refs.sites.hidden = !cps.length;
 }
 function renderStory() {
   const withData = state.aois.filter(a => (a.dates || []).some(validDate));
   const later = state.aois.filter(a => !(a.dates || []).some(validDate));
-  $('story-cards').replaceChildren(...withData.map((aoi, i) => {
-    const summary = state.summaryCache.get(aoi.name);
-    const dates = [...new Set(aoi.dates.filter(validDate))].sort();
-    const steps = storySteps(summary), peak = peakWater(summary);
-    const thumbDate = steps.peak || dates.at(-1);
-    const t = Array.isArray(aoi.bbox) && aoi.bbox.length === 4 && aoi.bbox.every(Number.isFinite) ? tilesForBbox(aoi.bbox) : null;
-    const thumb = h('div', { class: 'thumb' });
-    if (t) {
-      // Real HH tiles for this pass, framed on the AOI bbox (tiles outside the data return 204 and stay empty).
-      const svg = document.createElementNS(SVGNS, 'svg');
-      for (const [k, v] of Object.entries({ viewBox: t.view.join(' '), preserveAspectRatio: 'xMidYMid slice', width: '100%', height: '100%', role: 'img',
-        'aria-label': `HH radar of ${titleCase(aoi.name)} on ${fmtDate(thumbDate)}` })) svg.setAttribute(k, String(v));
-      for (const tl of t.tiles) {
-        const img = document.createElementNS(SVGNS, 'image');
-        for (const [k, v] of Object.entries({ x: tl.px, y: tl.py, width: 256.6, height: 256.6, preserveAspectRatio: 'none' }))
-          img.setAttribute(k, String(v));
-        // Deferred to idle time: these Story-card thumbnails fetch real tiles for every AOI on every load
-        // (Dance tab or not), and setting href immediately competed with the active Dance view's own
-        // preloadDates() for the same tile-serving backend, slowing its "LOADING PASSES" indicator by
-        // several seconds. Idle-deferring lets the actively-viewed AOI's tiles win the race instead.
-        const href = `${BASE}/${encodeURIComponent(aoi.name)}/tiles/hh/${encodeURIComponent(thumbDate)}/${t.z}/${tl.x}/${tl.y}.png`;
-        const setHref = () => img.setAttribute('href', href);
-        if (window.requestIdleCallback) requestIdleCallback(setHref, { timeout: 2000 }); else setTimeout(setHref, 300);
-        svg.append(img);
-      }
-      thumb.append(svg, h('span', { class: 'lbl mono' }, `HH · ${fmtDate(thumbDate)}`));
-    }
-    if (!summary) thumb.append(h('div', { class: 'veil mono' }, 'RAW IMAGES READY · FINDINGS PENDING'));
-    const fd = new Set(dates.map(d => d.slice(0, 4))).size > 1 ? fmtDate : fmtShort;
-    const stepBtns = [['Before', steps.before], ['Peak water', steps.peak], ['After', steps.after]].filter(([, d]) => d)
-      .map(([k, d], n) => h('button', { type: 'button', class: `step${k === 'Peak water' ? ' peak-step' : ''}`, onclick: () => goDance(aoi.name, d) },
-        h('span', { class: 'k' }, `${n + 1} · ${k}`), h('span', { class: 'd' }, fd(d))));
-    const claims = [];
-    if (summary && peak && steps.before) {
-      const after = steps.after ? `, and was ${fmt(summary.water_km2[steps.after])} km² by ${fd(steps.after)}` : '';
-      claims.push(h('div', { class: 'claim c-meas' }, h('span', { class: 'tag c8' }, '● MEASURED'),
-        h('span', {}, `Estimated open water went from ${fmt(summary.water_km2[steps.before])} km² on ${fd(steps.before)} to ${fmt(peak.value)} km² on ${fd(peak.date)}${after}.`)));
-    }
-    if (summary && isNum(summary.n_events)) claims.push(h('div', { class: 'claim c-meas' }, h('span', { class: 'tag c8' }, '● MEASURED'),
-      h('span', {}, `${summary.n_events} candidate change region${summary.n_events === 1 ? '' : 's'} passed the brightness-change checks.`)));
-    if (!summary) claims.push(h('div', { class: 'claim c-meas', style: 'opacity:.7' }, h('span', { class: 'tag c8' }, '● MEASURED'), h('span', { class: 'dim' }, 'Pending. Nothing measured is shown yet.')));
-    if (aoi.story) claims.push(h('div', { class: 'claim c-ext' }, h('span', { class: 'tag' }, '↗ CONTEXT'), h('span', {}, aoi.story)));
-    const openDate = steps.peak || dates[0];
-    return h('section', { class: 'chapter', 'aria-labelledby': `ch-${aoi.name}` },
-      h('div', { class: 'rule-head' }, h('span', { class: 'num' }, String(i + 1).padStart(2, '0')), h('i'), h('span', { class: `badge ${summary ? 'b-ok' : 'b-proc'}` }, summary ? 'Ready' : 'Processing')),
-      h('article', {},
-        h('div', { class: 'ch-media' }, thumb, stepBtns.length ? [h('div', { class: 'eyebrow', style: 'margin-top:6px' }, 'Guided · tap a step to set the map'), h('div', { class: 'steps' }, stepBtns)] : null),
-        h('div', { class: 'ch-text' },
-          h('div', {}, h('div', { class: 'mono ch-meta' }, `${titleCase(aoi.name)} · ${trackLine(aoi).replace(' · 12-DAY', '')} · ${fmtShort(dates[0])} → ${fmtDate(dates.at(-1))}`),
-            h('h3', { id: `ch-${aoi.name}`, class: 'ch-title' }, titleCase(aoi.name)),
-            h('p', { class: 'ch-lede' }, `${dates.length} NISAR L-band pass${dates.length === 1 ? '' : 'es'} over this area, from ${fmtDate(dates[0])} to ${fmtDate(dates.at(-1))}.`)),
-          peak ? h('div', { class: 'ch-peak' }, h('div', {}, h('div', { class: 'peak-label' }, 'Peak open water'),
-            h('div', { class: 'peak' }, h('span', { class: 'num' }, fmt(peak.value, peak.value >= 100 ? 0 : 1)), h('span', { class: 'unit' }, 'km²'))),
-            h('div', { style: 'display:flex;flex-direction:column;align-items:flex-start;gap:6px' }, h('span', { class: 'badge b-est' }, 'Estimate'),
-              h('span', { class: 'mono fine', style: 'font-size:12px' }, `ON ${fmtDate(peak.date)}${peak.ratio ? ` · ${peak.ratio.toFixed(1)}× ${fmtShort(peak.first)}` : ''}`)))
-            : !summary ? h('div', { class: 'ch-pending' }, h('div', {}, h('strong', {}, 'Findings are still processing'), h('p', {}, 'We show no numbers until they are ready. You can already scrub the raw radar images.'))) : null,
-          h('div', { class: 'claims' }, claims),
-          SITES[aoi.name] ? h('div', { class: 'sites' },
-            h('div', { class: 'eyebrow', style: 'margin-top:4px' }, 'Cross-checked against Sentinel-2 optical imagery'),
-            SITES[aoi.name].map(site => h('button', { type: 'button', class: 'site', onclick: () => goSite(aoi.name, site) },
-              h('span', { class: 'k' }, `${site.rank} · ${site.place}`),
-              h('span', { class: 'd' }, site.nisar), h('span', { class: 'd s2' }, site.s2)))) : null,
-          h('div', { class: 'ch-cta' }, h('button', { type: 'button', class: 'btn btn-p lg', onclick: () => goDance(aoi.name, openDate) }, 'Explore in Dance'),
-            h('span', { class: 'mono fine', style: 'font-size:11px' }, `OPENS AT ${fmtShort(openDate)} · HH · OUTLINES ON`)))));
-  }));
+  // Chapters (and their tile thumbnails) are built only when the set of areas/dates/bboxes changes; every other
+  // call just refreshes badges and text. Previously each call (startup x3, every area switch) rebuilt every thumbnail.
+  const key = JSON.stringify(withData.map(a => [a.name, [...new Set(a.dates.filter(validDate))].sort(), a.bbox]));
+  if (key !== state.storyKey) {
+    state.storyKey = key; state.storyRefs = new Map();
+    withData.forEach((aoi, i) => state.storyRefs.set(aoi.name, buildChapter(aoi, i)));
+    $('story-cards').replaceChildren(...[...state.storyRefs.values()].map(r => r.section));
+  }
+  for (const refs of state.storyRefs.values()) updateChapter(refs);
   const cta = $('story-cta'); cta.hidden = !withData.length;
   if (withData.length) {
     cta.textContent = `Start with the ${titleCase(withData[0].name)} →`;
@@ -1270,14 +1539,17 @@ $('m-aoi').addEventListener('change', () => selectArea($('m-aoi').value));
 document.addEventListener('keydown', event => {
   if (body.dataset.screenActive !== 'dance' || event.ctrlKey || event.metaKey || event.altKey) return;
   const t = event.target;
-  if (t.closest?.('input, select, textarea, [contenteditable], [role="slider"], [role="tab"]')) return;
+  // Escape is handled first: it must close cards even while a slider, tab or select has focus.
   if (event.key === 'Escape') {
     if (!$('help-pop').hidden) { $('help-pop').hidden = true; $('help').setAttribute('aria-expanded', 'false'); }
     else if (!$('spot-panel').hidden) closeSpot();
     else if (state.view !== 'findings') { state.selected = -1; highlightRegion(); setView('findings'); }
     else if (state.comparing) toggleCompare(false);
+    else if (state.cpSelected) selectCheckpoint(null);
     return;
   }
+  // Space/arrows/C belong to the focused control for these (legend <summary>, inputs, sliders, tabs, selects).
+  if (t.closest?.('input, select, textarea, summary, [contenteditable], [role="slider"], [role="tab"]')) return;
   if (t.closest?.('button, a') && (event.key === ' ' || event.key === 'Enter')) return;
   if (event.key === ' ') { event.preventDefault(); play(); }
   else if (event.key === 'ArrowLeft') { event.preventDefault(); pause(); step(-1); }
@@ -1289,6 +1561,24 @@ document.addEventListener('keydown', event => {
 // Persistent disclosure, never auto-hidden: a demo/synthetic bundle must stay visibly marked on
 // every screen, and a dataset that fails to load must show an explicit "unknown" state rather
 // than silently falling back to an assumed demo or real reading.
+/** Static page copy that talks about the data source: real wording only when the dataset is confirmed real. */
+function applyWording() {
+  const prov = provenance(), set = (id, text) => { $(id).textContent = text; };
+  const tail = 'A change happened somewhere between two passes. Areas are estimates; colours show proposed causes, not confirmed ones.';
+  set('hero-eyebrow', prov === 'real' ? 'NISAR · L-band radar · NASA–ISRO' : prov === 'synthetic' ? 'DEMO · synthetic radar-like data' : 'Radar data · source unverified');
+  set('key-meas-tag', `● ${measuredTag()}`);
+  set('key-meas-text', prov === 'real' ? 'Brightness, dates and areas taken from NISAR passes. Solid frame.'
+    : prov === 'synthetic' ? 'Numbers computed from the synthetic demo data shown here, not from real NISAR passes. Solid frame.'
+    : 'Numbers computed from the data shown here; its source is unverified. Solid frame.');
+  set('help-note', prov === 'real' ? `Dates are real satellite passes. ${tail}`
+    : `Dates are the pass dates in this dataset (${prov === 'synthetic' ? 'synthetic demo dates, not real acquisitions' : 'source unverified'}). ${tail}`);
+  set('story-foot-text', prov === 'real' ? `Radar: NISAR (NASA–ISRO), L-band SAR. Dates are real satellite passes; ${tail.charAt(0).toLowerCase()}${tail.slice(1)}`
+    : prov === 'synthetic' ? `Demo: synthetic radar-like data, not NISAR or any NASA–ISRO observation. Dates are demo pass dates. ${tail}`
+    : `Data source unverified. ${tail}`);
+  updateAttribution(); renderHud(); renderStory();
+  if (state.summary) renderDashboard();
+  if (state.view === 'evidence' && state.selected >= 0) showRegion(state.selected);
+}
 function applyDataset(dataset) {
   state.dataset = dataset;
   const demo = dataset.mode === 'demo' || dataset.synthetic === true;
@@ -1306,7 +1596,7 @@ function applyDataset(dataset) {
   badge.title = demo
     ? (dataset.disclosure || 'Synthetic demonstration dataset; not NASA/ISRO observations.')
     : `Dataset version ${dataset.dataset_version || 'unknown'}. ${dataset.provenance_url ? `Source: ${dataset.provenance_url}.` : 'No provenance URL supplied.'} Real-mode means NISAR-derived, not independently validated accuracy.`;
-  syncBannerOffset();
+  syncBannerOffset(); applyWording();
 }
 function applyDatasetUnknown(message) {
   state.dataset = null;
@@ -1315,7 +1605,7 @@ function applyDatasetUnknown(message) {
   $('demo-banner-text').textContent = `Dataset provenance unknown (${message}). Treat everything on this screen as unverified.`;
   const badge = $('dataset-badge');
   badge.hidden = false; badge.className = 'badge'; badge.textContent = 'PROVENANCE UNKNOWN'; badge.title = message;
-  syncBannerOffset();
+  syncBannerOffset(); applyWording();
 }
 
 /* ---------------- start ---------------- */

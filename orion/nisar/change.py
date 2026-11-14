@@ -28,9 +28,21 @@ def change_class(d, thr=None):
     return out
 
 
-def events(cls, d_hh, d_hv, grid_transform, epsg, min_px=None):
+def _valid_fraction(mask_u8, lab, labels):
+    """Per-label fraction of pixels with mask_u8 == 1 among that label's pixels where mask_u8 is valid (!= 255);
+    NaN for a label with no valid mask pixels."""
+    valid = (mask_u8 != 255)
+    n_valid = np.atleast_1d(ndimage.sum(valid, labels=lab, index=labels)).astype(np.float64)
+    n_one = np.atleast_1d(ndimage.sum(mask_u8 == 1, labels=lab, index=labels)).astype(np.float64)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return np.where(n_valid > 0, n_one / np.maximum(n_valid, 1), np.nan)
+
+
+def events(cls, d_hh, d_hv, grid_transform, epsg, min_px=None, water_before=None, water_after=None):
     """One GeoJSON Feature (EPSG:4326) per connected component of cls==1 or cls==2 with >= min_px pixels.
-    Properties: date-agnostic here (build.py adds date_a/date_b); direction, area_km2, d_hh, d_hv (mean), cx, cy."""
+    Properties: date-agnostic here (build.py adds date_a/date_b); direction, area_km2, d_hh, d_hv (mean), cx, cy.
+    If water_before/water_after (water_mask() uint8 arrays, 1=water, 255=nodata) are given, also
+    water_before_frac / water_after_frac: the fraction of the event's pixels that were water on each date."""
     min_px = MIN_EVENT_PX if min_px is None else min_px
     feats = []
     if grid_transform is None:
@@ -52,6 +64,8 @@ def events(cls, d_hh, d_hv, grid_transform, epsg, min_px=None):
         mean_hv = ndimage.mean(d_hv, labels=lab, index=labels)
         mean_hh = np.atleast_1d(mean_hh)
         mean_hv = np.atleast_1d(mean_hv)
+        wb = _valid_fraction(water_before, lab, labels) if water_before is not None else None
+        wa = _valid_fraction(water_after, lab, labels) if water_after is not None else None
         # One polygonize pass over the whole labeled array -> {label: geometry}, not one shapes() call per region.
         # Simplify in the source CRS (meters) at a half-pixel tolerance before reprojecting: this only removes
         # near-collinear staircase vertices from the raster-to-polygon conversion, it does not change area_km2
@@ -60,7 +74,7 @@ def events(cls, d_hh, d_hv, grid_transform, epsg, min_px=None):
         geoms_by_label = {int(val): mapping(shape(geom).simplify(simplify_tol_m, preserve_topology=True))
                            for geom, val in shapes(lab.astype(np.int32), mask=lab > 0, transform=grid_transform)
                            if int(val) in labels}
-        for r, m_hh, m_hv in zip(regions, mean_hh, mean_hv):
+        for i_region, (r, m_hh, m_hv) in enumerate(zip(regions, mean_hh, mean_hv)):
             area_m2 = r.area * px_area_m2
             cy_px, cx_px = r.centroid
             cx, cy = grid_transform * (cx_px, cy_px)
@@ -89,4 +103,8 @@ def events(cls, d_hh, d_hv, grid_transform, epsg, min_px=None):
                     "cx": float(lon), "cy": float(lat),
                 },
             })
+            for key, frac in (("water_before_frac", wb), ("water_after_frac", wa)):
+                if frac is not None:
+                    v = float(frac[i_region])
+                    feats[-1]["properties"][key] = round(v, 4) if np.isfinite(v) else None
     return feats

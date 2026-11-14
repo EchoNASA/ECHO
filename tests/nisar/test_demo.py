@@ -23,8 +23,8 @@ def test_seed_reproduces_manifest_summary_and_raster_arrays(tmp_path):
     b1, b2 = Bundle.load(first), Bundle.load(second)
     assert b1.summaries == b2.summaries
     for date in b1.aoi_records[0]["dates"]:
-        p1 = b1.assets[("demo_gandak", "hh", date)].path
-        p2 = b2.assets[("demo_gandak", "hh", date)].path
+        p1 = b1.assets[("demo_synthetic", "hh", date)].path
+        p2 = b2.assets[("demo_synthetic", "hh", date)].path
         with rasterio.open(p1) as a, rasterio.open(p2) as b:
             np.testing.assert_array_equal(a.read(), b.read())
 
@@ -75,3 +75,42 @@ def test_partial_demo_has_raw_bands_but_no_derived_files(tmp_path):
     assert bundle.availability_map[aoi["name"]]["events_available"] is False
     assert all((aoi["name"], band, aoi["dates"][0]) in bundle.assets for band in ("hh", "hv"))
     assert not bundle.summaries and not bundle.events_geojson
+
+
+def test_demo_bbox_matches_raster_extent_and_center_has_data(tmp_path):
+    from rasterio.warp import transform_bounds
+
+    from orion.nisar.providers import DemoProvider
+
+    root = make_demo(tmp_path / "demo", seed=4)
+    provider = DemoProvider(Bundle.load(root))
+    aoi = provider.aois()[0]
+    assert aoi["name"] == "demo_synthetic" and "fictional" in aoi["story"].lower()
+    assert aoi["checkpoints"] == []
+    hh = provider.bundle.assets[(aoi["name"], "hh", aoi["dates"][0])]
+    with rasterio.open(hh.path) as src:
+        expected = transform_bounds(src.crs, "EPSG:4326", *src.bounds, densify_pts=21)
+    assert aoi["bbox"] == [round(v, 6) for v in expected]
+    lon0, lat0, lon1, lat1 = aoi["bbox"]
+    # Points well inside the advertised bbox (not just one hand-picked spot) must be on-raster.
+    for fx in (0.1, 0.5, 0.9):
+        for fy in (0.1, 0.5, 0.9):
+            series = provider.series(aoi["name"], lon0 + fx * (lon1 - lon0), lat0 + fy * (lat1 - lat0))
+            assert any(v is not None for v in series["hh"])
+
+
+def test_demo_event_and_layer_contract_matches_real_build(tmp_path):
+    root = make_demo(tmp_path / "demo", seed=4)
+    bundle = Bundle.load(root)
+    name = bundle.aoi_records[0]["name"]
+    props = bundle.events_geojson[name]["features"][0]["properties"]
+    expl = props["explanation"]
+    assert isinstance(expl["because"], list) and all(isinstance(b, str) for b in expl["because"])
+    assert isinstance(expl["cant_tell"], list) and all(isinstance(c, str) for c in expl["cant_tell"])
+    assert props["spans_gap"] is False
+    lon0, lat0, lon1, lat1 = bundle.aoi_records[0]["bbox"]
+    assert lon0 <= props["cx"] <= lon1 and lat0 <= props["cy"] <= lat1
+    layers = bundle.availability_map[name]["layers"]
+    assert layers["fv"]["per_date"] is True
+    assert layers["change"]["date_a"] and layers["change"]["date_b"]
+    assert all("spans_gap" in c for c in bundle.summaries[name]["changes"])

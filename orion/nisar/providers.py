@@ -14,6 +14,7 @@ import pyproj
 import rasterio
 
 from orion.nisar.bundle import Bundle
+from orion.nisar.config import checkpoints as aoi_checkpoints
 from orion.nisar.contracts import (
     DatasetProvider,
     InvalidBundle,
@@ -23,6 +24,22 @@ from orion.nisar.contracts import (
     UnknownAoi,
 )
 from orion.nisar.style import LEGENDS
+
+
+_OUTSIDE = object()
+
+
+def _sample_asset(asset: RasterAsset, lon: float, lat: float):
+    """Value (dB rounded to 0.01, or None for nodata) of `asset` at lon/lat, read from that asset's own file and
+    band; _OUTSIDE if the point falls off that raster."""
+    with rasterio.open(asset.path) as r:
+        tr = pyproj.Transformer.from_crs("EPSG:4326", r.crs, always_xy=True)
+        x, y = tr.transform(lon, lat)
+        row, col = r.index(x, y)
+        if not (0 <= row < r.height and 0 <= col < r.width):
+            return _OUTSIDE
+        val = float(r.read(asset.band, window=((row, row + 1), (col, col + 1)))[0, 0])
+    return round(val, 2) if np.isfinite(val) else None
 
 
 class BundleProvider:
@@ -41,7 +58,14 @@ class BundleProvider:
         return self.bundle.metadata.to_dict()
 
     def aois(self) -> List[Dict[str, Any]]:
-        return list(self.bundle.aoi_records)
+        # Flood check points live in config.py (curated, not packed into bundles); merged by AOI name so both
+        # demo and real bundles expose the same optional field ([] when none, e.g. the synthetic demo AOI).
+        out = []
+        for rec in self.bundle.aoi_records:
+            rec = dict(rec)
+            rec["checkpoints"] = aoi_checkpoints(rec["name"])
+            out.append(rec)
+        return out
 
     def legends(self) -> Dict[str, Any]:
         return dict(LEGENDS)
@@ -98,24 +122,17 @@ class BundleProvider:
                 out_hv.append(None)
                 continue
 
-            hh_asset = self.bundle.assets[hh_key]
-            hv_asset = self.bundle.assets.get(hv_key, hh_asset)
-
-            with rasterio.open(hh_asset.path) as r:
-                tr = pyproj.Transformer.from_crs("EPSG:4326", r.crs, always_xy=True)
-                x, y = tr.transform(lon, lat)
-                row, col = r.index(x, y)
-                if not (0 <= row < r.height and 0 <= col < r.width):
-                    out_hh.append(None)
-                    out_hv.append(None)
-                    continue
-
-                found_any = True
-                hh_val = float(r.read(hh_asset.band, window=((row, row + 1), (col, col + 1)))[0, 0])
-                hv_val = float(r.read(hv_asset.band, window=((row, row + 1), (col, col + 1)))[0, 0])
-
-                out_hh.append(None if not np.isfinite(hh_val) else round(hh_val, 2))
-                out_hv.append(None if not np.isfinite(hv_val) else round(hv_val, 2))
+            hh_val = _sample_asset(self.bundle.assets[hh_key], lon, lat)
+            if hh_val is _OUTSIDE:
+                out_hh.append(None)
+                out_hv.append(None)
+                continue
+            found_any = True
+            out_hh.append(hh_val)
+            # HV comes from the hv asset's own file/band; never fall back to HH values labelled as "hv".
+            hv_asset = self.bundle.assets.get(hv_key)
+            hv_val = _sample_asset(hv_asset, lon, lat) if hv_asset is not None else None
+            out_hv.append(None if hv_val is _OUTSIDE else hv_val)
 
         if not found_any:
             raise PointOutsideCoverage(f"Coordinates ({lon}, {lat}) are outside coverage for '{aoi}'")

@@ -23,11 +23,14 @@ def findings(summary: dict) -> list:
         peak = water[peak_date]
         low_date = min(water, key=water.get)
         low = water[low_date]
+        # Water areas come from a threshold refit on each date (Otsu), so they are estimates and say so.
+        refit = "the water threshold is refit for each date"
         if low > 0 and peak_date != low_date:
-            out.append(f"Open water peaked on {peak_date} at {peak:.1f} km², "
-                        f"{peak / low:.1f}× the level on {low_date} ({low:.1f} km²).")
+            out.append(f"Open water peaked on {peak_date} at about {peak:.1f} km² (estimate), "
+                        f"roughly {peak / low:.1f}× the level on {low_date} ({low:.1f} km², estimate; "
+                        f"{refit}).")
         else:
-            out.append(f"Open water peaked on {peak_date} at {peak:.1f} km².")
+            out.append(f"Open water peaked on {peak_date} at about {peak:.1f} km² (estimate; {refit}).")
 
     n_events = summary.get("n_events") or 0
     if n_events:

@@ -13,7 +13,7 @@ import numpy as np
 import rasterio
 from rasterio.features import shapes
 from rasterio.transform import from_origin
-from rasterio.warp import transform as transform_coords
+from rasterio.warp import transform as transform_coords, transform_bounds
 from rasterio.shutil import copy as raster_copy
 
 
@@ -26,6 +26,21 @@ WIDTH = HEIGHT = 256
 PIXEL_SIZE_M = 20
 CRS = "EPSG:32645"
 DISCLOSURE = "Synthetic radar-like fields; not NASA observations or verified events."
+# A neutral name: the synthetic grid sits near 87.0E, 27.55N (eastern Nepal), which is NOT the Gandak river
+# (~84E), so the demo must not borrow a real study area's name.
+AOI_NAME = "demo_synthetic"
+AOI_STORY = ("Fictional scenario: synthetic expanding-water and vegetation fields on a small made-up grid; "
+             "not real observations of any place or event")
+ORIGIN_X, ORIGIN_Y = 500_000, 3_050_000
+
+
+def raster_bbox() -> list[float]:
+    """Advertised AOI bbox = the rasters' own footprint in lon/lat (bounding box of the UTM grid), so every
+    point inside the bbox the UI offers is (up to the small UTM-vs-lon/lat rotation at the corners) on-raster."""
+    left, top = ORIGIN_X, ORIGIN_Y
+    right, bottom = ORIGIN_X + WIDTH * PIXEL_SIZE_M, ORIGIN_Y - HEIGHT * PIXEL_SIZE_M
+    lon0, lat0, lon1, lat1 = transform_bounds(CRS, "EPSG:4326", left, bottom, right, top, densify_pts=21)
+    return [round(lon0, 6), round(lat0, 6), round(lon1, 6), round(lat1, 6)]
 
 
 def _write_raster(path: Path, array: np.ndarray, transform, *, nodata=None) -> None:
@@ -77,7 +92,7 @@ def make_demo(output_root: str | Path, seed: int = 20261114, *, partial: bool = 
     root = Path(output_root).resolve()
     root.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(seed)
-    transform = from_origin(500_000, 3_050_000, PIXEL_SIZE_M, PIXEL_SIZE_M)
+    transform = from_origin(ORIGIN_X, ORIGIN_Y, PIXEL_SIZE_M, PIXEL_SIZE_M)
     yy, xx = np.mgrid[:HEIGHT, :WIDTH]
     x = (xx - WIDTH / 2) / WIDTH
     y = (yy - HEIGHT / 2) / HEIGHT
@@ -111,7 +126,7 @@ def make_demo(output_root: str | Path, seed: int = 20261114, *, partial: bool = 
         hh_series.append(hh)
         hv_series.append(hv.astype(np.float32))
 
-        stack_path = root / "aois/demo_gandak/stack" / f"{date}.tif"
+        stack_path = root / f"aois/{AOI_NAME}/stack" / f"{date}.tif"
         # Single numeric two-band raster: the API selects band 1 (HH) or band 2 (HV).
         _write_raster(stack_path, np.stack([hh, hv.astype(np.float32)]), transform, nodata=np.nan)
         stack_paths[date] = stack_path
@@ -125,7 +140,7 @@ def make_demo(output_root: str | Path, seed: int = 20261114, *, partial: bool = 
                 "resolution_m": [PIXEL_SIZE_M, PIXEL_SIZE_M],
             })
 
-        water_path = root / "aois/demo_gandak/products" / f"water_{date}.tif"
+        water_path = root / f"aois/{AOI_NAME}/products" / f"water_{date}.tif"
         _write_raster(water_path, water, transform, nodata=255)
         assets.append({
             "layer": "water", "date": date,
@@ -143,7 +158,8 @@ def make_demo(output_root: str | Path, seed: int = 20261114, *, partial: bool = 
         "change": {"per_date": False, "available": not partial, "date_a": DATES[-2] if not partial else None,
                    "date_b": DATES[-1] if not partial else None, "reason": "Not included in partial raw-only fixture" if partial else None},
         "moves": {"per_date": False, "available": False, "reason": "Not included in partial raw-only fixture" if partial else "Synthetic temporal classes are illustrative"},
-        "fv": {"per_date": False, "available": False, "reason": "No optical land-cover source in synthetic demo"},
+        "fv": {"per_date": True, "dates": [], "available": False,
+               "reason": "No optical land-cover source in synthetic demo"},
     }
     summary_path = events_path = None
     summary: dict[str, Any] | None = None
@@ -155,7 +171,7 @@ def make_demo(output_root: str | Path, seed: int = 20261114, *, partial: bool = 
         change[eligible_pair] = 0
         change[eligible_pair & (change_delta >= 3.0)] = 1
         change[eligible_pair & (change_delta <= -3.0)] = 2
-        change_path = root / "aois/demo_gandak/products/change.tif"
+        change_path = root / f"aois/{AOI_NAME}/products/change.tif"
         _write_raster(change_path, change, transform, nodata=255)
         assets.append({
             "layer": "change", "date": None, "path": change_path.relative_to(root).as_posix(),
@@ -169,9 +185,9 @@ def make_demo(output_root: str | Path, seed: int = 20261114, *, partial: bool = 
         moves = np.full((HEIGHT, WIDTH), 255, dtype=np.uint8)
         moves[eligible] = 1
         moves[eligible & change_mask] = 3
-        _write_raster(root / "aois/demo_gandak/products/moves.tif", moves, transform, nodata=255)
+        _write_raster(root / f"aois/{AOI_NAME}/products/moves.tif", moves, transform, nodata=255)
         assets.append({
-            "layer": "moves", "date": None, "path": "aois/demo_gandak/products/moves.tif",
+            "layer": "moves", "date": None, "path": f"aois/{AOI_NAME}/products/moves.tif",
             "band": 1, "kind": "categorical", "encoding": "category_uint8", "nodata": 255,
             "crs": CRS, "shape": [HEIGHT, WIDTH],
             "transform": [PIXEL_SIZE_M, 0, 500_000, 0, -PIXEL_SIZE_M, 3_050_000],
@@ -180,14 +196,15 @@ def make_demo(output_root: str | Path, seed: int = 20261114, *, partial: bool = 
         avail_layers["change"].update(available=True, reason=None)
         avail_layers["moves"].update(available=True, reason=None)
         summary = {
-            "aoi": "demo_gandak", "track": "synthetic", "dates": DATES,
+            "aoi": AOI_NAME, "track": "synthetic", "dates": DATES,
             "water_km2": {
                 date: float(np.count_nonzero(mask == 1) * PIXEL_SIZE_M**2 / 1_000_000)
                 for date, mask in zip(DATES, water_masks)
             },
             "changes": [{"date_a": DATES[-2], "date_b": DATES[-1],
                          "inc_km2": float(np.count_nonzero(change == 1) * PIXEL_SIZE_M**2 / 1_000_000),
-                         "dec_km2": float(np.count_nonzero(change == 2) * PIXEL_SIZE_M**2 / 1_000_000)}],
+                         "dec_km2": float(np.count_nonzero(change == 2) * PIXEL_SIZE_M**2 / 1_000_000),
+                         "spans_gap": False, "gap_reason": None}],
             "n_events": 1,
             "moves_pct": {
                 "steady": round(float(np.count_nonzero(eligible & ~change_mask) / np.count_nonzero(eligible) * 100), 4),
@@ -195,23 +212,29 @@ def make_demo(output_root: str | Path, seed: int = 20261114, *, partial: bool = 
             },
             "reason": "Synthetic scenario statistics; not scientific estimates.", "gaps": [],
         }
-        summary_path = "aois/demo_gandak/products/summary.json"
+        summary_path = f"aois/{AOI_NAME}/products/summary.json"
         (root / summary_path).write_text(json.dumps(summary, sort_keys=True, separators=(",", ":")) + "\n")
         event_mask = (water_masks[-1] == 1).astype(np.uint8)
         geometries = list(shapes(event_mask, mask=event_mask.astype(bool), transform=transform))
         geometry, _value = max(geometries, key=lambda item: len(json.dumps(item[0])))
+        event_geometry = _geometry_to_wgs84(geometry)
+        outer = (event_geometry["coordinates"][0] if event_geometry["type"] == "Polygon"
+                 else event_geometry["coordinates"][0][0])
+        cx = round(float(np.mean([pt[0] for pt in outer])), 6)
+        cy = round(float(np.mean([pt[1] for pt in outer])), 6)
         events = {
             "type": "FeatureCollection", "features": [{
-                "type": "Feature", "geometry": _geometry_to_wgs84(geometry),
+                "type": "Feature", "geometry": event_geometry,
                 "properties": {"direction": "decrease", "area_km2": summary["water_km2"][DATES[-1]],
-                               "d_hh": -5.8, "d_hv": -1.2, "cx": 87.0, "cy": 27.55,
+                               "d_hh": -5.8, "d_hv": -1.2, "cx": cx, "cy": cy,
                                "date_a": DATES[-2], "date_b": DATES[-1],
+                               "spans_gap": False, "gap_reason": None,
                                "explanation": {"driver": "synthetic water expansion", "mechanism": "illustrative",
-                                               "confidence": 0.0, "because": "fictional scenario",
+                                               "confidence": 0.0, "because": ["fictional scenario"],
                                                "cant_tell": ["not a verified event"]}},
             }],
         }
-        events_path = "aois/demo_gandak/products/events.geojson"
+        events_path = f"aois/{AOI_NAME}/products/events.geojson"
         (root / events_path).write_text(json.dumps(events, sort_keys=True, separators=(",", ":")) + "\n")
 
     provenance = {
@@ -233,8 +256,8 @@ def make_demo(output_root: str | Path, seed: int = 20261114, *, partial: bool = 
         referenced.add(events_path)
     files = {name: {"sha256": _sha(root / name), "bytes": (root / name).stat().st_size} for name in sorted(referenced)}
     aoi = {
-        "name": "demo_gandak", "bbox": [86.86, 27.25, 87.14, 27.72],
-        "track": "synthetic", "story": "Fictional expanding-water and vegetation scenario",
+        "name": AOI_NAME, "bbox": raster_bbox(),
+        "track": "synthetic", "story": AOI_STORY,
         "stretch": False, "dates": DATES, "has_summary": summary is not None,
         "availability": {
             "status": "partial" if partial else "ready", "raw_dates": DATES,
