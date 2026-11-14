@@ -664,6 +664,7 @@ function renderCompare() {
 $('compare-open').addEventListener('click', () => toggleCompare(!state.comparing));
 $('m-compare').addEventListener('click', () => toggleCompare(!state.comparing));
 $('compare-close').addEventListener('click', () => toggleCompare(false));
+$('compare-close-left').addEventListener('click', () => toggleCompare(false));
 $('compare-layer').addEventListener('change', () => setCompare({ layer: $('compare-layer').value }));
 $('compare-swap').addEventListener('click', () => {
   if (!layerAvailable(state.compareLayer)) return;
