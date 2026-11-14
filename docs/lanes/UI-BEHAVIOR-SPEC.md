@@ -49,7 +49,9 @@ all. Clicking a disabled button must be a safe no-op — it must **not** change 
 throw, and must leave everything else exactly as it was.
 
 Selecting a layer:
-1. Updates the map's raster tile source to that layer.
+1. Updates the map's raster tile source to that layer. Derived layers (Open water, Flooded vegetation, HH change,
+   Dance Card) draw over a dimmed HH image (same pass; first pass for whole-period layers) so a mask is never
+   shown floating on an empty background.
 2. Updates the **Legend** card below the layer list to describe only that layer (dB range + gradient for
    HH/HV, water/flooded-vegetation color key, change color key, or Dance Card move-type key).
 3. Updates **"Change outlines"**: defaults **ON** when the layer is `change` or `moves` (these are already
@@ -67,6 +69,14 @@ Selecting a layer:
   mobile/collapsed-rail — three different elements for three different layouts, same underlying state).
 - When on, draws colored outlines (by driver: flooding, water receding, flooded vegetation, biomass loss,
   crop growth, harvest, surface disturbance, dashed = uncertain) over detected change regions.
+- HH/HV use a **per-AOI** gray stretch (`GET /api/nisar/{aoi}/display-range`: 2nd–98th percentile pooled over
+  every date of that AOI, so all dates share one scale). The legend's dB ticks show that range. A fixed −25…0 dB
+  stretch made Gandak (mean ≈ −6 dB) and Rasuwa nearly uniform light gray, hiding real date-to-date change.
+- When an AOI has any significant region with an explained driver, **"uncertain" (dashed) regions are hidden by
+  default** — on Gandak they were 282 of 449 significant regions and drew as lace over the whole map. If every
+  region is uncertain (e.g. Rasuwa, no WorldCover), they are shown. The note says "explained drivers only" when
+  this filter is active.
+- Switching study area resets outlines to the current layer's default (off for per-date layers).
 - **Only regions ≥ 0.5 km² are drawn by default** (`SIGNIFICANT_AREA_KM2` in `nisar.js`). Real SAR speckle
   produces thousands of tiny near-noise-floor detections (90% of Gandak's 22,400 are under 0.1 km²);
   drawing all of them saturates the map in overlapping color and makes nothing else visible. The note under
@@ -131,6 +141,8 @@ Selecting a layer:
 - One chapter card per AOI that has real data, each with: a real HH thumbnail (actual tile, not a mockup),
   guided Before/Peak/After step buttons, measured-stat bullets citing real numbers, and an "Explore in
   Dance" button that must switch to the Dance tab at that exact AOI/date/layer/outlines-on state.
+- Step-button and claim dates include the year when an AOI's passes span more than one year (Haylibubbi,
+  Khumbu) — "04 DEC" next to "24 OCT" otherwise reads as out of order.
 - AOIs with no data yet appear in a separate "Coming later" section, not as broken chapter cards.
 
 ## Known limitations — not bugs, don't waste time "finding" these
@@ -163,6 +175,10 @@ Selecting a layer:
 8. Chart rendering an invisible single-point segment next to a mission-gap band.
 9. World-outline basemap fill rendering at an imperceptible contrast.
 10. Left-side compare card missing a close button the right side had.
+11. Outlines ON at first page load on HH (initial state ignored the per-layer default).
+12. "Explore in Dance" landed with outlines OFF (`setLayer('hh')` ran after `setOutlines(true)`).
+13. Fixed −25…0 dB HH stretch washing out every AOI (now per-AOI display range).
+14. Story step dates missing the year on multi-year AOIs.
 
 ## If you find something new
 

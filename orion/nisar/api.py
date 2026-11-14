@@ -6,6 +6,7 @@ backed by a pluggable DatasetProvider (DemoProvider, RealProvider, or legacy dir
 """
 import json
 import math
+import threading
 from pathlib import Path
 from typing import Optional
 
@@ -28,7 +29,7 @@ from orion.nisar.contracts import (
     UnknownAoi,
 )
 from orion.nisar.providers import BundleProvider
-from orion.nisar.style import LAYERS, LEGENDS, render as style_render
+from orion.nisar.style import LAYERS, LEGENDS, display_range as style_display_range, render as style_render
 
 
 def _find_stack(stack_dir: Path, track: str):
@@ -284,6 +285,40 @@ def create_app(
     def mode():
         return {"gaps": provider.mission_gaps()}
 
+    ranges: dict = {}
+    ranges_lock = threading.Lock()
+
+    def gray_ranges(aoi: str) -> dict:
+        """{'hh': (lo, hi), 'hv': (lo, hi)} pooled over every date's stack, decimated; computed once per AOI."""
+        with ranges_lock:
+            if aoi in ranges:
+                return ranges[aoi]
+            record = next((a for a in provider.aois() if a.get("name") == aoi), None)
+            if record is None:
+                raise UnknownAoi(f"unknown AOI {aoi!r}")
+            samples = {"hh": [], "hv": []}
+            for date in record.get("dates") or []:
+                for layer in samples:
+                    try:
+                        asset = provider.raster(aoi, layer, date)
+                    except UnavailableProduct:
+                        continue
+                    with rasterio.open(asset.path) as r:
+                        step = max(1, max(r.height, r.width) // 512)
+                        band = r.read(asset.band, out_shape=(max(1, r.height // step), max(1, r.width // step)))
+                    samples[layer].append(band.ravel())
+            out = {layer: style_display_range(layer, np.concatenate(v) if v else np.empty(0))
+                   for layer, v in samples.items()}
+            ranges[aoi] = out
+            return out
+
+    @app.get("/api/nisar/{aoi}/display-range")
+    def display_range(aoi: str):
+        try:
+            return {k: list(v) for k, v in gray_ranges(aoi).items()}
+        except UnknownAoi:
+            raise HTTPException(404, f"unknown AOI {aoi!r}")
+
     @app.get("/api/nisar/{aoi}/availability")
     def availability(aoi: str):
         try:
@@ -361,7 +396,8 @@ def create_app(
 
         data_slice = img.data[0] if img.data.ndim == 3 else img.data
         kind_type = np.float32 if asset.kind == "gray" else np.uint8
-        rgb, alpha = style_render(layer, data_slice.astype(kind_type), mask=img.mask)
+        value_range = gray_ranges(aoi).get(layer) if asset.kind == "gray" else None
+        rgb, alpha = style_render(layer, data_slice.astype(kind_type), mask=img.mask, value_range=value_range)
         png = rt_render(rgb, alpha, img_format="PNG")
         return Response(png, media_type="image/png")
 

@@ -19,6 +19,7 @@ const DERIVED = new Set(['water', 'fv', 'change', 'moves']);
 const AGGREGATE = new Set(['change', 'moves']);
 const CODES = { hh: 'HH', hv: 'HV', water: 'WATER MASK', fv: 'FLOODED VEG', change: 'CHANGE Δ', moves: 'YEARLY MOVE' };
 // Proposed-driver colours (Nord Aurora/Frost). Uncertain is drawn dashed with no fill, never a confident colour.
+const HH_UNDERLAY_OPACITY = 0.45; // derived layers draw over a dimmed HH image of the same pass for context
 const SIGNIFICANT_AREA_KM2 = 0.5; // map shows only regions at/above this size by default; see eventLayers()
 const DRIVERS = {
   'flooding': '#5E81AC', 'water receding': '#8FBCBB', 'flooded vegetation': '#81A1C1', 'biomass loss': '#BF616A',
@@ -47,9 +48,9 @@ const state = {
   map: null, compareMap: null, ready: false, generation: 0, pointGeneration: 0,
   events: { type: 'FeatureCollection', features: [] }, eventsStatus: 'none', regions: [], selected: -1,
   series: null, marker: null, timer: null, speed: 1, summaryCache: new Map(),
-  layer: 'hh', date: null, outlines: true, comparing: false, compareLayer: 'hh', compareDate: null, swipe: 50,
+  layer: 'hh', date: null, outlines: false, comparing: false, compareLayer: 'hh', compareDate: null, swipe: 50,
   view: 'findings', toastKey: null, toastTimer: null,
-  loaded: new Set(), preloading: false, preloadTotal: 0, na: new Set(), labels: [], radarSeq: 0,
+  loaded: new Set(), preloading: false, preloadTotal: 0, na: new Set(), labels: [], radarSeq: 0, ranges: {},
 };
 const areaPath = (suffix, aoi = state.aoi) => `${BASE}/${encodeURIComponent(aoi.name)}/${suffix}`;
 
@@ -169,7 +170,7 @@ function legendBody(key, compact = false) {
   const stops = info.stops || [];
   const out = [];
   if (info.units === 'dB' && stops.length >= 2) {
-    const lo = stops[0][0], hi = stops.at(-1)[0];
+    const [lo, hi] = state.ranges[state.aoi?.name]?.[key] || [stops[0][0], stops.at(-1)[0]];
     const grad = h('div', { class: 'grad' }); grad.style.background = layerSwatch(key);
     const ticks = [0, 1, 2, 3].map(i => Math.round(lo + (hi - lo) * i / 3));
     out.push(h('div', {}, grad, h('div', { class: 'ticks mono' }, ticks.map((t, i) => h('span', {}, i === 3 ? `${t} dB` : `${t}`))),
@@ -518,8 +519,9 @@ function tileUrl(layer, date, aoi = state.aoi) {
 }
 /** Remove every raster layer/source except `keep` (used once the new date has painted, so dates cross-fade instead of blinking). */
 function retireRadar(map, keep = null) {
-  for (const layer of map.getStyle().layers.filter(l => l.id.startsWith('radar-') && l.id !== keep)) map.removeLayer(layer.id);
-  for (const id of Object.keys(map.getStyle().sources).filter(id => id.startsWith('radar-') && id !== keep)) map.removeSource(id);
+  const kept = id => keep && (id === keep || id === `${keep}-base`);
+  for (const layer of map.getStyle().layers.filter(l => l.id.startsWith('radar-') && !kept(l.id))) map.removeLayer(layer.id);
+  for (const id of Object.keys(map.getStyle().sources).filter(id => id.startsWith('radar-') && !kept(id))) map.removeSource(id);
 }
 function raster(map, layer, date) {
   if (!map) return;
@@ -532,7 +534,12 @@ function raster(map, layer, date) {
   const id = `radar-${++state.radarSeq}`;
   map.addSource(id, { type: 'raster', tiles: [url], tileSize: 256, minzoom: 6, maxzoom: 16 });
   const hasOld = map.getStyle().layers.some(l => l.id.startsWith('radar-'));
-  map.addLayer({ id, type: 'raster', source: id, paint: { 'raster-opacity': 1, 'raster-fade-duration': hasOld ? ms(FADE_MS) : 0 } }, map.getLayer('events-fill') ? 'events-fill' : undefined);
+  const before = map.getLayer('events-fill') ? 'events-fill' : undefined;
+  if (DERIVED.has(layer) && layerAvailable('hh')) {
+    map.addSource(`${id}-base`, { type: 'raster', tiles: [tileUrl('hh', date)], tileSize: 256, minzoom: 6, maxzoom: 16 });
+    map.addLayer({ id: `${id}-base`, type: 'raster', source: `${id}-base`, paint: { 'raster-opacity': HH_UNDERLAY_OPACITY, 'raster-fade-duration': hasOld ? ms(FADE_MS) : 0 } }, before);
+  }
+  map.addLayer({ id, type: 'raster', source: id, paint: { 'raster-opacity': 1, 'raster-fade-duration': hasOld ? ms(FADE_MS) : 0 } }, before);
   const done = () => { if (map.__radarUrl === url && map.getLayer(id)) retireRadar(map, id); };
   if (map === state.map) {
     if (!state.preloading) { $('map-loading').hidden = false; $('map-loading-text').textContent = `${state.dates.length} PASSES · ${titleCase(state.aoi.name).toUpperCase()}`; }
@@ -600,17 +607,20 @@ function updateRegionLabels() {
   // being repeated as a label over every single region.
 }
 function toggleEvents() {
+  const significant = state.regions.filter(r => (r.feature.properties?.area_km2 || 0) >= SIGNIFICANT_AREA_KM2);
+  const hideUncertain = significant.some(r => driverOf(r.feature) !== 'uncertain');
   for (const id of ['events-fill', 'events-line', 'events-uncertain', 'events-selected']) {
-    if (state.ready && state.map.getLayer(id)) state.map.setLayoutProperty(id, 'visibility', state.outlines ? 'visible' : 'none');
+    const on = state.outlines && !(id === 'events-uncertain' && hideUncertain);
+    if (state.ready && state.map.getLayer(id)) state.map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
   }
   const none = !state.regions.length, why = 'No candidate change regions for this area';
   for (const id of ['show-events', 'm-outlines', 'rail-outlines']) {
     const el = $(id); el.setAttribute('aria-pressed', String(state.outlines && !none)); el.disabled = none;
     if (none) el.title = why; else el.removeAttribute('title');
   }
-  const shown = state.regions.filter(r => (r.feature.properties?.area_km2 || 0) >= SIGNIFICANT_AREA_KM2).length;
+  const shown = hideUncertain ? significant.filter(r => driverOf(r.feature) !== 'uncertain').length : significant.length;
   $('outlines-note').textContent = none ? why
-    : shown < state.regions.length ? `Showing ${shown} of ${state.regions.length} — ≥${SIGNIFICANT_AREA_KM2} km² only; most are speckle-sized`
+    : shown < state.regions.length ? `Showing ${shown} of ${state.regions.length} — ≥${SIGNIFICANT_AREA_KM2} km²${hideUncertain ? ', explained drivers only' : ' only'}; most are speckle-sized`
     : '';
   updateRegionLabels();
 }
@@ -1001,6 +1011,7 @@ async function selectArea(name) {
   state.dates = [...new Set((aoi.dates || []).filter(validDate))].sort();
   state.date = state.dates[0] || null;
   if (DERIVED.has(state.layer)) state.layer = 'hh';
+  state.outlines = PERIOD_LAYERS.includes(state.layer);
   state.availability = null;
   setView('findings'); rerenderArea(); refreshMaps(); eventLayers(); fitArea(); preloadDates();
   // Loaded independently of the summary: capability-driven layer gating must not wait on (or
@@ -1016,6 +1027,11 @@ async function selectArea(name) {
       state.availability = null;
     }
     renderLayerLists(); renderLegend();
+  })();
+  (async () => {
+    if (state.ranges[name]) return;
+    try { state.ranges[name] = await getJSON(areaPath('display-range', aoi)); } catch { return; }
+    if (generation === state.generation) { renderLegend(); if (state.comparing) renderCompare(); }
   })();
   try {
     const summary = state.summaryCache.get(name) || await getJSON(areaPath('summary', aoi));
@@ -1045,7 +1061,7 @@ async function selectArea(name) {
 async function goDance(name, date) {
   showTab('dance');
   if (state.aoi?.name !== name) await selectArea(name);
-  setOutlines(true); setLayer('hh');
+  setLayer('hh'); setOutlines(true);
   if (date) selectDate(date);
 }
 function renderStory() {
@@ -1079,14 +1095,15 @@ function renderStory() {
       thumb.append(svg, h('span', { class: 'lbl mono' }, `HH · ${fmtDate(thumbDate)}`));
     }
     if (!summary) thumb.append(h('div', { class: 'veil mono' }, 'RAW IMAGES READY · FINDINGS PENDING'));
+    const fd = new Set(dates.map(d => d.slice(0, 4))).size > 1 ? fmtDate : fmtShort;
     const stepBtns = [['Before', steps.before], ['Peak water', steps.peak], ['After', steps.after]].filter(([, d]) => d)
       .map(([k, d], n) => h('button', { type: 'button', class: `step${k === 'Peak water' ? ' peak-step' : ''}`, onclick: () => goDance(aoi.name, d) },
-        h('span', { class: 'k' }, `${n + 1} · ${k}`), h('span', { class: 'd' }, fmtShort(d))));
+        h('span', { class: 'k' }, `${n + 1} · ${k}`), h('span', { class: 'd' }, fd(d))));
     const claims = [];
     if (summary && peak && steps.before) {
-      const after = steps.after ? `, and was ${fmt(summary.water_km2[steps.after])} km² by ${fmtShort(steps.after)}` : '';
+      const after = steps.after ? `, and was ${fmt(summary.water_km2[steps.after])} km² by ${fd(steps.after)}` : '';
       claims.push(h('div', { class: 'claim c-meas' }, h('span', { class: 'tag c8' }, '● MEASURED'),
-        h('span', {}, `Estimated open water went from ${fmt(summary.water_km2[steps.before])} km² on ${fmtShort(steps.before)} to ${fmt(peak.value)} km² on ${fmtShort(peak.date)}${after}.`)));
+        h('span', {}, `Estimated open water went from ${fmt(summary.water_km2[steps.before])} km² on ${fd(steps.before)} to ${fmt(peak.value)} km² on ${fd(peak.date)}${after}.`)));
     }
     if (summary && isNum(summary.n_events)) claims.push(h('div', { class: 'claim c-meas' }, h('span', { class: 'tag c8' }, '● MEASURED'),
       h('span', {}, `${summary.n_events} candidate change region${summary.n_events === 1 ? '' : 's'} passed the brightness-change checks.`)));

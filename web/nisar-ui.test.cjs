@@ -217,3 +217,17 @@ test('compare chips insert one disabled gap chip between passes spanning an outa
   assert.equal(chips[1].reason, 'Not acquiring');
   assert.equal(compareChips(dates, []).filter(c => c.gap).length, 0);
 });
+
+test('outlines start off for the default per-date HH layer and Explore in Dance turns them on after setLayer', () => {
+  const src = fs.readFileSync(path.join(root, 'nisar.js'), 'utf8');
+  assert.match(src, /layer: 'hh', date: null, outlines: false,/);
+  assert.match(src, /setLayer\('hh'\); setOutlines\(true\);/);
+  assert.doesNotMatch(src, /setOutlines\(true\); setLayer\('hh'\);/);
+});
+
+test('gray legend and tiles use the per-AOI display range; derived layers get an HH underlay', () => {
+  const src = fs.readFileSync(path.join(root, 'nisar.js'), 'utf8');
+  assert.match(src, /areaPath\('display-range', aoi\)/);
+  assert.match(src, /state\.ranges\[state\.aoi\?\.name\]\?\.\[key\]/);
+  assert.match(src, /DERIVED\.has\(layer\) && layerAvailable\('hh'\)/);
+});
