@@ -107,7 +107,9 @@ jobs:
             orion/__init__.py orion/config.py \
             orion/nisar/__init__.py orion/nisar/api.py orion/nisar/bundle.py \
             orion/nisar/config.py orion/nisar/contracts.py orion/nisar/moves.py \
-            orion/nisar/providers.py orion/nisar/serve.py orion/nisar/style.py \
+            orion/nisar/providers.py orion/nisar/serve.py orion/nisar/style.py orion/nisar/terrain.py \
+            orion/nisar/area_synthesis.py orion/nisar/region_story.py \
+            orion/nisar/water3d.py orion/nisar/water_screen.py orion/nisar/swot.py orion/nisar/vegetation.py \
             scripts/nisar_make_demo.py web | tar -x -C "$stage"
           mv "$stage/Dockerfile.nisar" "$stage/Dockerfile"
           printf 'https://user:%s@huggingface.co\n' "$HF_TOKEN" > "$RUNNER_TEMP/hf-credentials"

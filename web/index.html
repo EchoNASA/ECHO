@@ -59,6 +59,21 @@
       <div id="map-loading" class="map-loading" role="status" hidden><div class="mono">LOADING PASSES</div><div class="bar"><span></span></div><div id="map-loading-text" class="mono dim"></div></div>
       <div id="map-na" class="map-na hatch" hidden><span id="map-na-text" class="mono map-na-text" role="status"></span></div>
       <div id="map-toast" class="toast" role="status" hidden></div>
+      <div class="map-top-stack">
+      <div id="view3d" class="glass view3d" role="group" aria-label="Map view">
+        <div class="v3d-seg">
+          <button id="v3d-off" type="button" aria-pressed="true">2D</button>
+          <button id="v3d-on" type="button" aria-pressed="false" disabled>3D terrain</button>
+        </div>
+        <label id="exag-wrap" class="exag" hidden><span class="mono fine">Height</span>
+          <input id="exag" type="range" min="1" max="3" step="0.5" value="1" aria-label="Vertical exaggeration">
+          <span id="exag-val" class="mono fine">1× true scale</span></label>
+        <button id="veg-toggle" class="veg-toggle" type="button" aria-pressed="false" title="Show measured tree heights on the terrain" hidden><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3l6 9h-4l4 6H6l4-6H6z"/><path d="M12 18v3"/></svg>Trees</button>
+        <span id="terrain-note" class="mono fine terrain-note" hidden></span>
+      </div>
+      <div id="water3d-legend" class="glass water3d-legend" role="note" hidden></div>
+      <div id="veg-legend" class="glass water3d-legend veg-legend" role="note" hidden></div>
+      </div>
     </div>
 
     <div class="m-chips">
@@ -114,9 +129,10 @@
       </div>
     </aside>
 
+    <button id="open-right" class="glass open-right desk-only" type="button" aria-label="Show findings panel" hidden><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg><span class="mono fine">FINDINGS</span></button>
     <aside id="right-panel" class="glass panel panel-right" aria-label="Findings">
       <div id="findings-view" class="view">
-        <div class="panel-top row-between"><span id="findings-title" class="eyebrow">Findings</span><button id="refresh" class="ibtn sm" type="button" aria-label="Re-check processing status"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button></div>
+        <div class="panel-top row-between"><span id="findings-title" class="eyebrow">Findings</span><span class="row-gap"><button id="refresh" class="ibtn sm" type="button" aria-label="Re-check processing status"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button><button id="collapse-right" class="ibtn sm desk-only" type="button" aria-label="Hide findings panel" title="Hide findings panel"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button></span></div>
         <div id="dashboard" class="view-body" aria-live="polite"></div>
       </div>
       <div id="regions-view" class="view" hidden>
