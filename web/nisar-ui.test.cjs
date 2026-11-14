@@ -338,3 +338,21 @@ test('Story check-point rows come from the AOI check points, not a hard-coded li
   assert.match(src, /onclick: \(\) => goCheckpoint\(aoi\.name, c\.id\)/);
   assert.match(src, /checkpointRealCheckLine\(c\) \|\| 'Not yet checked against real data'/);
 });
+
+test('findings panel shows an area synthesis card fed by GET /{aoi}/synthesis with clickable clusters', () => {
+  const src = fs.readFileSync(path.join(root, 'nisar.js'), 'utf8');
+  assert.match(src, /nodes\.push\(synthesisCard\(\)\)/);
+  assert.match(src, /areaPath\('synthesis', aoi\)/);
+  assert.match(src, /onclick: \(\) => showCluster\(c\)/);
+  assert.match(src, /\['in', \['get', '_idx'\], \['literal', c\.region_idx/);
+});
+
+test('decluttered panels: folds persist, outline click opens evidence only', () => {
+  const src = fs.readFileSync(path.join(root, 'nisar.js'), 'utf8');
+  assert.match(src, /function fold\(id, title, body, hint\)/);
+  assert.match(src, /state\.folds\.has\(id\)/);
+  assert.match(src, /if \(feature && pos >= 0\) \{ closeSpot\(\); showRegion\(pos\); return; \}/);
+  const dash = src.slice(src.indexOf('function renderDashboard'), src.indexOf('function savedConfirm'));
+  assert.ok(dash.indexOf("peakWater(s)") < dash.indexOf('synthesisCard()'), 'headline comes before the synthesis');
+  assert.match(dash, /fold\('narrative', 'Full written summary'/);
+});

@@ -31,12 +31,16 @@ from orion.nisar.contracts import (
     UnknownAoi,
 )
 from orion.nisar.providers import BundleProvider
+from orion.nisar.area_synthesis import decimation, sample_regions, synthesize
 from orion.nisar.region_story import sample_region, story as region_story
+from rasterio.features import bounds as rio_bounds
 from orion.nisar.style import LAYERS, LEGENDS, display_range as style_display_range, render as style_render
 
 
 log = logging.getLogger(__name__)
 _ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+SYNTH_MIN_AREA_KM2 = 0.5  # same floor as the map's default outline filter (web/nisar.js SIGNIFICANT_AREA_KM2)
+SYNTH_MAX_REGIONS = 1000
 
 
 def _find_stack(stack_dir: Path, track: str):
@@ -360,12 +364,11 @@ def create_app(
 
     events_cache: dict = {}
     stories: dict = {}
+    syntheses: dict = {}
+    synth_lock = threading.Lock()
 
-    @app.get("/api/nisar/{aoi}/regions/{idx}/story")
-    def region_story_route(aoi: str, idx: int):
-        """How region idx (index into this AOI's events.geojson features) unfolded across every analysed pass."""
-        if (aoi, idx) in stories:
-            return stories[(aoi, idx)]
+    def region_inputs(aoi: str):
+        """(features, {date: stack path}, {date: water path}, worldcover path|None) over the analysed passes."""
         try:
             if aoi not in events_cache:
                 events_cache[aoi] = provider.events(aoi).get("features", [])
@@ -378,9 +381,6 @@ def create_app(
             raise HTTPException(404, f"unknown AOI {aoi!r}")
         except UnavailableProduct as e:
             raise HTTPException(404, str(e))
-        if not (0 <= idx < len(feats)):
-            raise HTTPException(404, "no such region")
-        feature = feats[idx]
         stack, water = {}, {}
         for d in dates:
             try:
@@ -391,19 +391,63 @@ def create_app(
                 water[d] = provider.raster(aoi, "water", d).path
             except UnavailableProduct:
                 pass
+        worldcover = None
+        if stack:
+            p = Path(next(iter(stack.values()))).parent.parent / "context" / "worldcover.tif"
+            worldcover = p if p.exists() else None
+        return feats, stack, water, worldcover
+
+    def explanation_of(props: dict):
+        e = props.get("explanation")
+        return json.loads(e) if isinstance(e, str) else e
+
+    @app.get("/api/nisar/{aoi}/regions/{idx}/story")
+    def region_story_route(aoi: str, idx: int):
+        """How region idx (index into this AOI's events.geojson features) unfolded across every analysed pass."""
+        if (aoi, idx) in stories:
+            return stories[(aoi, idx)]
+        feats, stack, water, worldcover = region_inputs(aoi)
+        if not (0 <= idx < len(feats)):
+            raise HTTPException(404, "no such region")
         if not stack:
             raise HTTPException(404, "no analysed passes for this region")
-        worldcover = Path(next(iter(stack.values()))).parent.parent / "context" / "worldcover.tif"
-        sampled = sample_region(feature["geometry"], stack, water, worldcover if worldcover.exists() else None)
+        feature = feats[idx]
         props = feature.get("properties") or {}
-        explanation = props.get("explanation")
-        if isinstance(explanation, str):
-            explanation = json.loads(explanation)
-        out = region_story(sampled["dates"], sampled["hh"], sampled["hv"],
-                           sampled["water"] if water else None, sampled["landcover"], explanation,
+        sampled = sample_region(feature["geometry"], stack, water, worldcover)
+        out = region_story(sampled["dates"], sampled["hh"], sampled["hv"], sampled["water"] if water else None,
+                           sampled["landcover"], explanation_of(props),
                            detected=(props.get("date_a"), props.get("date_b")))
         stories[(aoi, idx)] = out
         return out
+
+    @app.get("/api/nisar/{aoi}/synthesis")
+    def area_synthesis_route(aoi: str):
+        """Every significant region's full-season timeline, added up across the AOI (see area_synthesis.py)."""
+        with synth_lock:
+            if aoi in syntheses:
+                return syntheses[aoi]
+            feats, stack, water, worldcover = region_inputs(aoi)
+            if not stack:
+                raise HTTPException(404, "no analysed passes for this area")
+            chosen = sorted((i for i, f in enumerate(feats)
+                             if ((f.get("properties") or {}).get("area_km2") or 0) >= SYNTH_MIN_AREA_KM2),
+                            key=lambda i: -feats[i]["properties"]["area_km2"])[:SYNTH_MAX_REGIONS]
+            geoms = [feats[i]["geometry"] for i in chosen]
+            sampled = sample_regions(geoms, stack, water, worldcover)
+            items = []
+            for i, smp in zip(chosen, sampled):
+                props = feats[i].get("properties") or {}
+                explanation = explanation_of(props) or {}
+                st = region_story(smp["dates"], smp["hh"], smp["hv"], smp["water"] if water else None,
+                                  smp["landcover"], explanation, detected=(props.get("date_a"), props.get("date_b")))
+                items.append({"idx": i, "area_km2": float(props["area_km2"]), "bbox": list(rio_bounds(feats[i]["geometry"])),
+                              "driver": explanation.get("driver") or "uncertain", "story": st})
+            out = synthesize(items, min_area_km2=SYNTH_MIN_AREA_KM2)
+            with rasterio.open(next(iter(stack.values()))) as r:
+                out["resolution_m"] = round(abs(r.transform.a) * decimation(r.height, r.width), 1)
+            out["n_regions_total"] = len(feats)
+            syntheses[aoi] = out
+            return out
 
     @app.get("/api/nisar/{aoi}/availability")
     def availability(aoi: str):
