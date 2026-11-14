@@ -69,6 +69,8 @@ Selecting a layer:
   mobile/collapsed-rail — three different elements for three different layouts, same underlying state).
 - When on, draws colored outlines (by driver: flooding, water receding, flooded vegetation, biomass loss,
   crop growth, harvest, surface disturbance, dashed = uncertain) over detected change regions.
+- Whole-period layers draw over the analysed pass with the best coverage (`base_date` from display-range) —
+  the first pass can be a partial swath (Gandak 06 Jul).
 - HH/HV use a **per-AOI** gray stretch (`GET /api/nisar/{aoi}/display-range`: 2nd–98th percentile pooled over
   every date of that AOI, so all dates share one scale). The legend's dB ticks show that range. A fixed −25…0 dB
   stretch made Gandak (mean ≈ −6 dB) and Rasuwa nearly uniform light gray, hiding real date-to-date change.
@@ -86,8 +88,16 @@ Selecting a layer:
   doesn't scale past a handful of regions). The color key lives once, persistently, in the Legend card
   below every per-layer legend ("Change outline colors").
 - Clicking a drawn outline opens the evidence/explanation panel for that region (driver, mechanism,
-  confidence, "can't tell" caveat). Clicking bare ground (not an outline) opens a per-pixel time-series
-  "spot chart" instead.
+  confidence, "can't tell" caveat). On desktop it also opens the spot chart for the clicked pixel (labelled
+  "inside R-xx"); on phones only the evidence sheet opens. Clicking bare ground opens only the spot chart.
+- The evidence panel ends with **"How it unfolded"** (`GET /api/nisar/{aoi}/regions/{idx}/story`, `idx` = index
+  into `events.geojson` features): the region-average HH/HV over every analysed pass (linear-power mean), the
+  open-water share per pass (bars), the onset window (shaded), land cover, and statements tagged MEASURED /
+  REPORTED / HYPOTHESIS in the Story tab's three frames. A line above them says whether the timing **supports**
+  or **questions** the single-pair driver label. Example (Gandak R-01, labelled "crop growth" from 28 Sep → 10
+  Oct): water jumps 1% → 29% on 28 Sep and drains by 10 Oct, so the panel says the timing questions the label
+  and proposes short-lived flooding (the record Sep 27 flood) instead or as well. Hypotheses always say
+  uncertain / "could look similar" — they are never presented as measured.
 
 ### Spot chart (click bare ground)
 - Opens a floating card with a real per-pixel HH/HV time series chart and a marker pinned to the clicked
@@ -179,6 +189,8 @@ Selecting a layer:
 12. "Explore in Dance" landed with outlines OFF (`setLayer('hh')` ran after `setOutlines(true)`).
 13. Fixed −25…0 dB HH stretch washing out every AOI (now per-AOI display range).
 14. Story step dates missing the year on multi-year AOIs.
+15. Cursor readout kept the previous AOI's coordinates after switching area.
+16. Whole-period layers drawn over a partial-swath / raw-only HH backdrop.
 
 ## If you find something new
 

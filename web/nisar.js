@@ -483,6 +483,7 @@ async function initMaps() {
     updateScale();
   });
   state.map.on('mousemove', e => { $('hud-cursor').textContent = `${lonLat(e.lngLat.lng, e.lngLat.lat)} · CURSOR`; });
+  state.map.on('mouseout', () => { $('hud-cursor').textContent = ''; });
   // MapLibre ignores 404 tiles silently; availability is probed in probeLayer(). Other tile failures surface here.
   for (const map of [state.map, state.compareMap]) map.on('error', event => {
     if (!String(event.sourceId).startsWith('radar') || event.error?.status === 404) return;
@@ -536,7 +537,8 @@ function raster(map, layer, date) {
   const hasOld = map.getStyle().layers.some(l => l.id.startsWith('radar-'));
   const before = map.getLayer('events-fill') ? 'events-fill' : undefined;
   if (DERIVED.has(layer) && layerAvailable('hh')) {
-    map.addSource(`${id}-base`, { type: 'raster', tiles: [tileUrl('hh', date)], tileSize: 256, minzoom: 6, maxzoom: 16 });
+    const baseDate = AGGREGATE.has(layer) ? (state.ranges[state.aoi?.name]?.base_date || state.summary?.dates?.find(validDate) || date) : date;
+    map.addSource(`${id}-base`, { type: 'raster', tiles: [tileUrl('hh', baseDate)], tileSize: 256, minzoom: 6, maxzoom: 16 });
     map.addLayer({ id: `${id}-base`, type: 'raster', source: `${id}-base`, paint: { 'raster-opacity': HH_UNDERLAY_OPACITY, 'raster-fade-duration': hasOld ? ms(FADE_MS) : 0 } }, before);
   }
   map.addLayer({ id, type: 'raster', source: id, paint: { 'raster-opacity': 1, 'raster-fade-duration': hasOld ? ms(FADE_MS) : 0 } }, before);
@@ -893,12 +895,58 @@ function showRegion(pos, fly = false) {
         : h('p', { class: 'status-line' }, 'No measured evidence favours a single cause.')),
     h('div', { class: 'cant' }, h('div', { class: 'cant-h' }, svgIcon(ICON.warn, { stroke: '#D08770' }), 'What radar can’t tell us'),
       h('ul', {}, (cant.length ? cant : ['The cause of a brightness change cannot be confirmed from radar brightness alone.']).map(c => h('li', {}, c)))),
+    h('div', { id: 'ev-story', class: 'ev-story' }, h('div', { class: 'ev-story-h' }, 'How it unfolded'),
+      h('p', { class: 'status-line' }, 'Reading this region across every analysed pass…')),
     h('div', { class: 'ev-actions' },
       h('button', { type: 'button', class: 'btn btn-p', disabled: !(state.dates.includes(p.date_a) && state.dates.includes(p.date_b)),
         onclick: () => toggleCompare(true, { left: p.date_a, right: p.date_b, layer: 'hh' }) }, svgIcon('M3 4h18v16H3z M12 2v20', { size: 15 }), 'Compare dates'),
       h('a', { class: 'btn', href: areaPath('events.geojson'), download: `${state.aoi.name}-events.geojson`, onclick: savedConfirm }, svgIcon(ICON.download, { size: 15 }), 'GeoJSON')));
   setView('evidence'); openSheet();
   if (fly && state.ready && isNum(p.cx) && isNum(p.cy)) state.map.easeTo({ center: [p.cx, p.cy], duration: ms(500) });
+  loadRegionStory(pos, r.idx);
+}
+const STORY_KIND = { measured: ['c-meas', 'tag c8', '● MEASURED'], reported: ['c-ext', 'tag', '↗ REPORTED'], hypothesis: ['c-hyp', 'tag c15', '? HYPOTHESIS'] };
+const VERDICT = { supports: 'The timing supports the proposed driver.', questions: 'The timing questions the proposed driver.' };
+async function loadRegionStory(pos, idx) {
+  const generation = state.generation, aoi = state.aoi;
+  let s;
+  try { s = await getJSON(areaPath(`regions/${idx}/story`, aoi)); } catch (error) {
+    if (generation === state.generation && state.selected === pos && $('ev-story')) $('ev-story').replaceChildren(h('div', { class: 'ev-story-h' }, 'How it unfolded'), h('p', { class: 'status-line' }, `Timeline unavailable: ${error.message}`));
+    return;
+  }
+  if (generation !== state.generation || state.selected !== pos || !$('ev-story')) return;
+  const svg = storyChart(s);
+  const statements = (Array.isArray(s.statements) ? s.statements : []).filter(x => STORY_KIND[x?.kind] && typeof x.text === 'string');
+  $('ev-story').replaceChildren(
+    h('div', { class: 'ev-story-h' }, 'How it unfolded', h('span', { class: 'mono fine' }, ' · REGION AVERAGE')),
+    svg,
+    VERDICT[s.consistency] ? h('p', { class: `ev-verdict v-${s.consistency}` }, VERDICT[s.consistency]) : null,
+    ...statements.map(x => { const [frame, tag, label] = STORY_KIND[x.kind]; return h('div', { class: `claim ${frame}` }, h('span', { class: tag }, label), h('span', {}, x.text)); }));
+}
+/** Compact region timeline sized for the evidence panel: HH (solid), HV (dashed), open-water share (bars), onset window shaded. */
+function storyChart(s) {
+  const W = 300, H = 132, L = 30, R = 292, T = 8, B = 104;
+  const el = (tag, attrs, text) => { const e = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v)); if (text != null) e.textContent = text; return e; };
+  const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, class: 'ev-story-chart', role: 'img', 'aria-label': 'Region-average HH and HV in dB and open-water share per analysed pass' });
+  const dates = (s.dates || []).filter(validDate); if (dates.length < 2) return svg;
+  const t = dates.map(dayNum), t0 = t[0], t1 = t.at(-1);
+  const x = d => L + (dayNum(d) - t0) / Math.max(1, t1 - t0) * (R - L);
+  const vals = [...(s.hh || []), ...(s.hv || [])].filter(isNum);
+  const lo = Math.floor(Math.min(...vals) / 5) * 5, hi = Math.ceil(Math.max(...vals) / 5) * 5 || lo + 5;
+  const y = v => B - (v - lo) / Math.max(1, hi - lo) * (B - T);
+  const txt = { 'font-family': 'JetBrains Mono, ui-monospace, monospace', 'font-size': 9, fill: '#D8DEE9', 'fill-opacity': .75 };
+  if (s.onset && validDate(s.onset.date_a) && validDate(s.onset.date_b)) svg.append(el('rect', { x: x(s.onset.date_a), y: T, width: Math.max(2, x(s.onset.date_b) - x(s.onset.date_a)), height: B - T, fill: '#EBCB8B', 'fill-opacity': .12 }));
+  (s.water || []).forEach((w, i) => { if (isNum(w) && w > 0) svg.append(el('rect', { x: x(s.dates[i]) - 4, y: B - w * (B - T), width: 8, height: w * (B - T), fill: '#5E81AC', 'fill-opacity': .55 })); });
+  for (const v of [lo, hi]) { svg.append(el('line', { x1: L, x2: R, y1: y(v), y2: y(v), stroke: '#4C566A', 'stroke-width': .6 })); svg.append(el('text', { ...txt, x: L - 4, y: y(v) + 3, 'text-anchor': 'end' }, `${v}`)); }
+  const line = (arr, color, dash) => {
+    const pts = (arr || []).map((v, i) => isNum(v) && validDate(s.dates[i]) ? [x(s.dates[i]), y(v)] : null).filter(Boolean);
+    if (pts.length > 1) svg.append(el('polyline', { points: pts.map(p => p.join(',')).join(' '), fill: 'none', stroke: color, 'stroke-width': 1.8, ...(dash ? { 'stroke-dasharray': '4 3' } : {}) }));
+    pts.forEach(([px, py]) => svg.append(el('circle', { cx: px, cy: py, r: 2.4, fill: color })));
+  };
+  line(s.hh, '#88C0D0'); line(s.hv, '#A3BE8C', true);
+  [dates[0], dates.at(-1)].forEach((d, i) => svg.append(el('text', { ...txt, x: x(d), y: B + 13, 'text-anchor': i ? 'end' : 'start' }, fmtShort(d))));
+  svg.append(el('text', { ...txt, x: L, y: H - 3 }, 'HH ━  HV ┅  dB · bars: water share'));
+  return svg;
 }
 $('ev-prev').addEventListener('click', () => showRegion((state.selected - 1 + state.regions.length) % state.regions.length, true));
 $('ev-next').addEventListener('click', () => showRegion((state.selected + 1) % state.regions.length, true));
@@ -1012,6 +1060,7 @@ async function selectArea(name) {
   state.date = state.dates[0] || null;
   if (DERIVED.has(state.layer)) state.layer = 'hh';
   state.outlines = PERIOD_LAYERS.includes(state.layer);
+  $('hud-cursor').textContent = '';
   state.availability = null;
   setView('findings'); rerenderArea(); refreshMaps(); eventLayers(); fitArea(); preloadDates();
   // Loaded independently of the summary: capability-driven layer gating must not wait on (or

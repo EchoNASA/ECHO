@@ -231,3 +231,11 @@ test('gray legend and tiles use the per-AOI display range; derived layers get an
   assert.match(src, /state\.ranges\[state\.aoi\?\.name\]\?\.\[key\]/);
   assert.match(src, /DERIVED\.has\(layer\) && layerAvailable\('hh'\)/);
 });
+
+test('evidence panel loads a per-region timeline story with tagged statements', () => {
+  const src = fs.readFileSync(path.join(root, 'nisar.js'), 'utf8');
+  assert.match(src, /areaPath\(`regions\/\$\{idx\}\/story`, aoi\)/);
+  assert.match(src, /measured: \['c-meas'/);
+  assert.match(src, /hypothesis: \['c-hyp'/);
+  assert.match(src, /state\.selected !== pos/);
+});

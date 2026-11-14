@@ -91,3 +91,16 @@ Deploy lane's `test_demo.py`/`test_deploy.py`, +1 new fail-fast test). `node --t
 - Generated with AI assistance (Gemini) — reviewed by API lane
 - Files: `contracts.py`, `bundle.py`, `providers.py`, `api.py` (rewritten), `serve.py`, `test_contracts.py`, `test_bundle.py`, `test_providers.py`, `test_api_provider.py`, `test_serve.py`, `test_contract_suite.py`
 - 2026-11-14 fix (Claude Sonnet 5, Claude Code) — `serve.py` fail-fast + `test_serve.py`/`test_deploy.py` fixes — reviewed by API lane
+
+## 2026-11-14 (work/integration): visibility fixes + region "How it unfolded"
+
+- `GET /api/nisar/{aoi}/display-range` → `{"hh": [lo, hi], "hv": [lo, hi], "base_date": d}`: per-AOI 2–98th
+  percentile stretch pooled over all dates (tiles + legend), plus the best-coverage analysed pass for backdrops.
+- `GET /api/nisar/{aoi}/regions/{idx}/story` → `orion/nisar/region_story.py` (new): region-mean HH/HV/water per
+  analysed pass, WorldCover share, Dance Card move of the mean series, tagged statements, supports/questions.
+- New constants outside config.py (lane E to relocate if wanted): `style.DISPLAY_PERCENTILES`,
+  `style.MIN_DISPLAY_SPAN_DB`, `region_story.WATER_PULSE_FRAC`, `nisar.js HH_UNDERLAY_OPACITY`.
+- Not done: `events.geojson` is 33 MB for Gandak (~15 s first load); Haylibubbi's 551 km² "open water" is almost
+  certainly dark lava/smooth ground caught by the water threshold — needs a science decision.
+- AI usage: Claude Opus 5.5 (Claude Code) — `region_story.py`, `test_region_story.py`, edits to `api.py`,
+  `style.py`, `web/nisar.js`, `web/style.css`, tests — reviewed by API lane / pending human review.
