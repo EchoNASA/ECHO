@@ -67,3 +67,18 @@ def test_unknown_layer_404(client):
 def test_events_route(client):
     r = client.get("/api/nisar/test_aoi/events")
     assert r.status_code == 200 and r.json()["type"] == "FeatureCollection"
+
+
+def test_display_range_route(tmp_path, monkeypatch):
+    import orion.nisar.config as cfg
+    monkeypatch.setitem(cfg.AOIS, "grad_aoi", {"bbox": (0, 0, 1, 1), "track": "001A_001", "exclude_dates": [],
+                                                "dry_ref": (), "display_res_m": 20, "stretch": False, "story": "t"})
+    hh = np.tile(np.linspace(-15.0, -1.0, 40, dtype=np.float32), (40, 1))
+    hv = hh - 8.0
+    for d in ["2026-06-01", "2026-06-13"]:
+        _write_stack(tmp_path / "grad_aoi" / "stack" / f"001A_001_{d.replace('-', '')}.tif", hh, hv)
+    c = TestClient(create_app(tmp_path))
+    r = c.get("/api/nisar/grad_aoi/display-range").json()
+    assert -15.0 <= r["hh"][0] < -14.0 and -2.0 < r["hh"][1] <= -1.0
+    assert r["hv"][0] < r["hh"][0]
+    assert c.get("/api/nisar/doesnotexist/display-range").status_code == 404

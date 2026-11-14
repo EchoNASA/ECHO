@@ -68,13 +68,30 @@ def _render_categorical(layer, data):
     return rgb, alpha
 
 
-def render(layer, data, mask=None):
+DISPLAY_PERCENTILES = (2.0, 98.0)
+MIN_DISPLAY_SPAN_DB = 3.0
+
+
+def display_range(layer, samples):
+    """Per-AOI gray stretch: robust percentiles of dB samples pooled across every date, so all dates share
+    one scale (per-date stretching would hide real change). Falls back to the fixed range if too few/flat."""
+    v = np.asarray(samples, dtype=np.float64).ravel()
+    v = v[np.isfinite(v)]
+    if v.size < 2:
+        return LAYERS[layer]["range"]
+    lo, hi = (float(round(x, 1)) for x in np.percentile(v, DISPLAY_PERCENTILES))
+    if hi - lo < MIN_DISPLAY_SPAN_DB:
+        return LAYERS[layer]["range"]
+    return lo, hi
+
+
+def render(layer, data, mask=None, value_range=None):
     """data: (bands, H, W) or (H, W). Returns (rgb uint8 (3,H,W), alpha uint8 (H,W))."""
     if data.ndim == 2:
         data = data[None, ...]
     spec = LAYERS[layer]
     if spec["kind"] == "gray":
-        lo, hi = spec["range"]
+        lo, hi = value_range or spec["range"]
         rgb, alpha = _render_gray(data, lo, hi)
     else:
         rgb, alpha = _render_categorical(layer, data)
