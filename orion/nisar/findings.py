@@ -1,6 +1,18 @@
 # Generated with AI assistance (Claude) — reviewed by lane E (orchestrator)
 """Turn a built AOI's summary.json into plain-language findings sentences, for the Story tab and the submission
 write-up. Never invents a number that isn't already in the summary."""
+import statistics
+
+
+def _outlier_dates(series: dict) -> list:
+    """Dates whose value sits > 2 standard deviations from the series mean. Needs >= 3 points to mean anything."""
+    if len(series) < 3:
+        return []
+    vals = list(series.values())
+    mean, stdev = statistics.mean(vals), statistics.pstdev(vals)
+    if stdev == 0:
+        return []
+    return [d for d, v in series.items() if abs(v - mean) / stdev > 2]
 
 
 def findings(summary: dict) -> list:
@@ -35,4 +47,38 @@ def findings(summary: dict) -> list:
         out.append(f"The largest single change was between {biggest['date_a']} and {biggest['date_b']}: "
                     f"{biggest['inc_km2']:.2f} km² brighter, {biggest['dec_km2']:.2f} km² darker.")
 
+    for label, key in (("HH", "hh_db_mean"), ("HV", "hv_db_mean")):
+        series = summary.get(key) or {}
+        outliers = _outlier_dates(series)
+        if outliers:
+            out.append(f"{label} backscatter brightness is otherwise steady across the series but stands out "
+                        f"(> 2σ from the mean) on {', '.join(sorted(outliers))}.")
+
+    fv = summary.get("fv_km2") or {}
+    if fv:
+        peak_date = max(fv, key=fv.get)
+        peak = fv[peak_date]
+        if peak > 0:
+            dry_ref = (summary.get("provenance") or {}).get("fv_dry_ref")
+            ref_note = f" vs. {dry_ref} (this cohort's driest date, used as a stand-in reference)" if dry_ref else ""
+            out.append(f"Flooded vegetation (standing water under tree/crop canopy, detected by HH rising while "
+                        f"HV stays flat) peaked on {peak_date} at {peak:.2f} km²{ref_note}.")
+
     return out
+
+
+def narrative(summary: dict) -> str:
+    """One synthesized paragraph combining every layer's findings into a single read — not a score or a table,
+    just the findings() sentences joined in plain prose, plus an honest note when a layer has nothing to say."""
+    sentences = findings(summary)
+    if not sentences:
+        return f"No findings could be computed for {summary.get('aoi', 'this AOI')} from the available data."
+    missing = []
+    if not summary.get("fv_km2"):
+        missing.append("flooded vegetation (no WorldCover layer, or no detections)")
+    if not summary.get("moves_pct"):
+        missing.append("Dance Card movement classification (too few observations)")
+    body = " ".join(sentences)
+    if missing:
+        body += f" Not computed for this AOI: {', '.join(missing)}."
+    return body

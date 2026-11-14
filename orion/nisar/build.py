@@ -16,12 +16,15 @@ from pathlib import Path
 
 import numpy as np
 import rasterio
+import rasterio.warp
 from pyproj import Transformer
 
 from orion.nisar.change import change_class, db_change, events as change_events
-from orion.nisar.config import CHANGE_DB, MIN_OBS_MOVE, MISSION_GAPS, aoi as get_aoi, data_root as default_data_root
+from orion.nisar.config import (CHANGE_DB, FV_CLASSES, FV_RISE_DB, MIN_OBS_MOVE, MISSION_GAPS,
+                                 aoi as get_aoi, data_root as default_data_root)
 from orion.nisar.config import manifest as get_manifest
 from orion.nisar.explain import Evidence, explain
+from orion.nisar.findings import narrative
 from orion.nisar.moves import MOVES, classify
 from orion.nisar.water import water_mask, water_threshold
 
@@ -148,6 +151,7 @@ def build(aoi_name, data_root=None, selected_dates=None):
     reason_parts = []
 
     water_km2 = {}
+    hh_db_mean, hv_db_mean = {}, {}
     for i, d in enumerate(dates):
         thr = water_threshold(hh[i])
         m = water_mask(hh[i], thr)
@@ -155,6 +159,11 @@ def build(aoi_name, data_root=None, selected_dates=None):
         # "water" categorical layer as its own small GeoTIFF; "hh"/"hv" are served straight from the stack COG
         # (orion/nisar/api.py reads band 1/2 of <track>_<date>.tif directly) — no separate file needed for those.
         _write_u8_geotiff(out_dir / f"water_{d}.tif", m, crs, transform, nodata=255)
+        # Whole-AOI brightness trend, independent of the water/change/moves classification: a plain mean
+        # over valid pixels per date, so "is this area getting brighter/darker overall" has a real number
+        # behind it rather than only ever being inferred from the derived layers.
+        hh_db_mean[d] = round(float(np.nanmean(hh[i])), 3)
+        hv_db_mean[d] = round(float(np.nanmean(hv[i])), 3)
 
     epsg = int(str(crs).split(":")[-1])
     all_events = []
@@ -163,9 +172,44 @@ def build(aoi_name, data_root=None, selected_dates=None):
     worldcover = None
     if worldcover_path.exists():
         with rasterio.open(worldcover_path) as r:
-            worldcover = r.read(1)
+            raw, src_transform, src_crs = r.read(1), r.transform, r.crs
+        if (raw.shape, src_transform, src_crs) == ((hh.shape[1], hh.shape[2]), transform, crs):
+            worldcover = raw
+        else:
+            # The fetched raster's own grid (its native 10m pixel spacing) doesn't match this cohort's 20m
+            # stack grid -- resample it onto the stack grid once here (nearest, since land-cover classes are
+            # categorical) so every pixel-indexed lookup below (_worldcover_at and the FV mask) is addressing
+            # the same geography, not silently misaligned.
+            worldcover = np.zeros((hh.shape[1], hh.shape[2]), dtype=raw.dtype)
+            rasterio.warp.reproject(raw, worldcover, src_transform=src_transform, src_crs=src_crs,
+                                     dst_transform=transform, dst_crs=crs,
+                                     resampling=rasterio.warp.Resampling.nearest)
     else:
-        reason_parts.append("no WorldCover layer: event explanations skip land-cover-dependent rules")
+        reason_parts.append("no WorldCover layer: event explanations and the flooded-vegetation layer skip "
+                             "land-cover-dependent rules")
+
+    # Flooded vegetation (per-date): double-bounce signature from explain.py's own rule (HH up, HV flat, over
+    # forest/cropland/wetland), computed against a dry reference date rather than a fixed threshold, since
+    # "flooded" only means something relative to that pixel's normal dry-season brightness. config.py's own
+    # per-AOI dry_ref is often a date outside this cohort's grid (real example: Gandak's configured dry_ref,
+    # 2026-10-22, uses a different pixel spacing than this cohort) so it can't be diffed pixel-for-pixel here
+    # -- the date within *this* cohort with the least standing water is used as a practical stand-in instead,
+    # recorded in provenance so it's never mistaken for the configured reference.
+    fv_km2 = {}
+    if worldcover is not None and len(dates) >= 2:
+        dry_idx = min(range(len(dates)), key=lambda i: water_km2[dates[i]])
+        dry_date = dates[dry_idx]
+        for i, d in enumerate(dates):
+            if i == dry_idx:
+                continue
+            d_hh = db_change(hh[dry_idx], hh[i])
+            d_hv = db_change(hv[dry_idx], hv[i])
+            fv = (np.isin(worldcover, FV_CLASSES) & (d_hh >= FV_RISE_DB) & (d_hv < FV_RISE_DB)).astype(np.uint8)
+            fv_km2[d] = round(float(fv.sum()) * px_km2, 6)
+            _write_u8_geotiff(out_dir / f"fv_{d}.tif", fv, crs, transform, nodata=255)
+    else:
+        dry_date = None
+
     to_grid = Transformer.from_crs("EPSG:4326", crs, always_xy=True) if worldcover is not None else None
     inv_transform = ~transform
 
@@ -219,11 +263,14 @@ def build(aoi_name, data_root=None, selected_dates=None):
 
     summary = {
         "aoi": aoi_name, "track": cfg["track"], "dates": dates,
-        "water_km2": water_km2, "changes": change_summary, "n_events": len(all_events),
+        "water_km2": water_km2, "hh_db_mean": hh_db_mean, "hv_db_mean": hv_db_mean, "fv_km2": fv_km2,
+        "changes": change_summary, "n_events": len(all_events),
         "moves_pct": moves_pct, "reason": "; ".join(reason_parts) or None,
         "gaps": [[s, e, why] for s, e, why in MISSION_GAPS],
-        "provenance": {"selected_dates": selected_dates, "omitted_dates": omitted_dates, "cache_key": cache_key},
+        "provenance": {"selected_dates": selected_dates, "omitted_dates": omitted_dates, "cache_key": cache_key,
+                        "fv_dry_ref": dry_date},
     }
+    summary["narrative"] = narrative(summary)
     summary_path.write_text(json.dumps(summary, indent=2))
     # No indent/pretty-printing here: this file is machine-served (api.py), never hand-edited, and with
     # thousands of real speckle-driven events per-number newlines would multiply its size for no reason.

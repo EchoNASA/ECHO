@@ -26,6 +26,10 @@ ANALYSIS_DATES = {
     "nepal_gandak": ["2026-07-06", "2026-08-23", "2026-09-04", "2026-09-16", "2026-09-28", "2026-10-10"],
     "nepal_rasuwa": ["2026-06-20", "2026-07-02", "2026-07-14", "2026-07-26", "2026-08-19",
                      "2026-08-31", "2026-09-12", "2026-09-24", "2026-10-06", "2026-10-18"],
+    # Only 4 of the 28/16 available dates were fetched (a representative sample, not the full archive) --
+    # all 4 share one grid/config per AOI so all 4 are a valid analysis cohort.
+    "haylibubbi_volcano": ["2025-11-10", "2025-11-22", "2025-12-04", "2026-10-24"],
+    "khumbu_glacier": ["2025-11-25", "2026-07-11", "2026-09-21", "2026-11-08"],
 }
 LIMITATIONS = {
     "nepal_gandak": [
@@ -40,6 +44,18 @@ LIMITATIONS = {
         "alternative existed yet) and were not downloaded for analysis.",
         "2026-10-30 uses a newer processing baseline (CRID P05036 vs the cohort's P05023) and was "
         "conservatively excluded pending a cross-baseline radiometric check, same caution as Gandak.",
+    ],
+    "haylibubbi_volcano": [
+        "Only 4 of 28 available dates on track 172A_008 were fetched; too sparse (<6 obs) for Dance Card "
+        "time-series classification.",
+        "No WorldCover land-cover layer fetched for this AOI yet, so change events have no driver "
+        "explanation (mechanism/confidence/because fields are absent).",
+    ],
+    "khumbu_glacier": [
+        "Only 4 of 16 available dates on track 048D_074 were fetched; too sparse (<6 obs) for Dance Card "
+        "time-series classification.",
+        "No WorldCover land-cover layer fetched for this AOI yet, so change events have no driver "
+        "explanation (mechanism/confidence/because fields are absent).",
     ],
 }
 
@@ -93,12 +109,23 @@ def build_aoi_entry(aoi_name: str, root: Path, bundle_root: Path):
             assets.append({"layer": "water", "date": d, "path": wp.relative_to(bundle_root).as_posix(),
                             "band": 1, "kind": "categorical", "encoding": "category_uint8", "nodata": 255, **meta})
 
+    fv_dates = []
+    for d in analysis_dates:
+        fp = products_dir / f"fv_{d}.tif"
+        if fp.exists():
+            fv_dates.append(d)
+            meta = _raster_meta(fp)
+            assets.append({"layer": "fv", "date": d, "path": fp.relative_to(bundle_root).as_posix(),
+                            "band": 1, "kind": "categorical", "encoding": "category_uint8", "nodata": 255, **meta})
+
     avail_layers = {
         "hh": {"per_date": True, "dates": raw_dates, "reason": None},
         "hv": {"per_date": True, "dates": raw_dates, "reason": None},
         "water": {"per_date": True, "dates": water_dates,
                    "reason": None if water_dates else "no compatible analysis cohort built yet"},
-        "fv": {"per_date": False, "available": False, "reason": "No WorldCover-driven flooded-vegetation layer is written as its own raster yet"},
+        "fv": {"per_date": True, "dates": fv_dates,
+               "reason": None if fv_dates else "no WorldCover layer for this AOI yet: flooded-vegetation "
+                                                "detection needs land cover to tell flooded canopy from open water"},
     }
     for layer, fname, nodata in (("change", "change.tif", 255), ("moves", "moves.tif", 0)):
         fp = products_dir / fname
@@ -141,7 +168,7 @@ def make_real_bundle(output_root, data_root_override=None):
     root = (Path(data_root_override) if data_root_override else data_root()).resolve()
 
     aois = []
-    for aoi_name in ("nepal_gandak", "nepal_rasuwa"):
+    for aoi_name in ("nepal_gandak", "nepal_rasuwa", "haylibubbi_volcano", "khumbu_glacier"):
         if not (root / aoi_name / "stack").exists():
             continue
         entry, _ = build_aoi_entry(aoi_name, root, bundle_root)
@@ -173,7 +200,7 @@ def make_real_bundle(output_root, data_root_override=None):
 
     manifest = {
         "schema_version": 1, "dataset_id": "echo-real-v1", "mode": "real", "synthetic": False,
-        "title": "Dancing with the SARs — real NISAR observations (Nepal)",
+        "title": "Dancing with the SARs — real NISAR observations",
         "disclosure": "Real NISAR L2 GCOV radar observations from NASA's commissioning-phase mission data; "
                       "see provenance.json for per-AOI compatibility limitations.",
         "provenance_path": "provenance.json", "mission_gaps": list(MISSION_GAPS), "files": files, "aois": aois,

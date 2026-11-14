@@ -761,6 +761,7 @@ function renderDashboard() {
   }
   const nodes = [];
   if (s.reason) nodes.push(h('p', { class: 'status-line' }, s.reason));
+  if (s.narrative) nodes.push(h('div', { class: 'card-in narrative' }, h('div', { class: 'card-title' }, 'Integrated findings'), h('p', { style: 'margin-top:4px' }, s.narrative)));
   const peak = peakWater(s);
   if (peak) {
     nodes.push(h('div', {}, h('div', { class: 'peak-label' }, 'Peak open water'),
@@ -774,6 +775,12 @@ function renderDashboard() {
     nodes.push(h('div', { class: 'card-in' }, h('div', { class: 'row-between' }, h('span', { class: 'card-title' }, 'Water area per pass'), h('span', { class: 'mono fine' }, 'km² · est.')), svg, monthsRow(entries[0][0], entries.at(-1)[0])));
     renderWaterChart(svg, entries, { gaps: allGaps(), currentDate: state.date });
   } else nodes.push(h('p', { class: 'status-line' }, 'Water estimates unavailable for this area.'));
+
+  const fv = Object.entries(s.fv_km2 || {}).filter(([, v]) => isNum(v));
+  if (fv.length) {
+    const [peakDate, peakFv] = fv.reduce((m, e) => e[1] > m[1] ? e : m);
+    nodes.push(h('div', { class: 'tiles' }, tile('Peak flooded vegetation', `${fmt(peakFv, 1)} km²`, `on ${fmtShort(peakDate)} · est.`)));
+  }
 
   const gaps = allGaps().filter(([a, b]) => dayNum(b) >= dayNum(state.dates[0] || a) && dayNum(a) <= dayNum(state.dates.at(-1) || b));
   const longest = gaps.reduce((m, [a, b]) => Math.max(m, daysBetween(a, b)), 0);
