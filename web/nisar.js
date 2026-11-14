@@ -876,7 +876,14 @@ function placeMarker(lng, lat, bad) {
   state.marker.setLngLat([lng, lat]);
   state.marker.getElement().classList.toggle('bad', !!bad); // outside the data: orange × instead of the dot
 }
-function closeSpot() { $('spot-panel').hidden = true; state.series = null; state.marker?.remove(); state.marker = null; }
+function closeSpot() {
+  $('spot-panel').hidden = true; state.series = null; state.marker?.remove(); state.marker = null;
+  // loadSpot() collapses the side panel on desktop to make room for this card; restore it once the card
+  // closes instead of leaving the layer list/AOI info permanently hidden behind the icon rail with no
+  // obvious reason why (previously: click the map once, lose the whole left panel until you notice and
+  // click the small rail icon to bring it back).
+  if (!matchMedia('(max-width: 760px)').matches) setCollapsed(false);
+}
 $('spot-close').addEventListener('click', closeSpot);
 async function loadSpot(lon, lat, feature) {
   const generation = state.generation, request = ++state.pointGeneration, aoi = state.aoi;
