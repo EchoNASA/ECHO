@@ -29,6 +29,7 @@ from orion.nisar.contracts import (
     UnknownAoi,
 )
 from orion.nisar.providers import BundleProvider
+from orion.nisar.region_story import sample_region, story as region_story
 from orion.nisar.style import LAYERS, LEGENDS, display_range as style_display_range, render as style_render
 
 
@@ -297,6 +298,7 @@ def create_app(
             if record is None:
                 raise UnknownAoi(f"unknown AOI {aoi!r}")
             samples = {"hh": [], "hv": []}
+            coverage = {}
             for date in record.get("dates") or []:
                 for layer in samples:
                     try:
@@ -307,17 +309,73 @@ def create_app(
                         step = max(1, max(r.height, r.width) // 512)
                         band = r.read(asset.band, out_shape=(max(1, r.height // step), max(1, r.width // step)))
                     samples[layer].append(band.ravel())
-            out = {layer: style_display_range(layer, np.concatenate(v) if v else np.empty(0))
+                    if layer == "hh":
+                        coverage[date] = float(np.isfinite(band).mean())
+            out = {layer: list(style_display_range(layer, np.concatenate(v) if v else np.empty(0)))
                    for layer, v in samples.items()}
+            try:
+                analysed = set(provider.summary(aoi).get("dates") or [])
+            except UnavailableProduct:
+                analysed = set()
+            pool = {d: c for d, c in coverage.items() if d in analysed} or coverage
+            # whole-period layers need a backdrop that covers the AOI; the first pass may be a partial swath
+            out["base_date"] = max(sorted(pool), key=pool.get) if pool else None
             ranges[aoi] = out
             return out
 
     @app.get("/api/nisar/{aoi}/display-range")
     def display_range(aoi: str):
         try:
-            return {k: list(v) for k, v in gray_ranges(aoi).items()}
+            return gray_ranges(aoi)
         except UnknownAoi:
             raise HTTPException(404, f"unknown AOI {aoi!r}")
+
+    events_cache: dict = {}
+    stories: dict = {}
+
+    @app.get("/api/nisar/{aoi}/regions/{idx}/story")
+    def region_story_route(aoi: str, idx: int):
+        """How region idx (index into this AOI's events.geojson features) unfolded across every analysed pass."""
+        if (aoi, idx) in stories:
+            return stories[(aoi, idx)]
+        try:
+            if aoi not in events_cache:
+                events_cache[aoi] = provider.events(aoi).get("features", [])
+            feats = events_cache[aoi]
+            try:
+                dates = sorted(provider.summary(aoi).get("dates") or [])
+            except UnavailableProduct:
+                dates = []
+        except UnknownAoi:
+            raise HTTPException(404, f"unknown AOI {aoi!r}")
+        except UnavailableProduct as e:
+            raise HTTPException(404, str(e))
+        if not (0 <= idx < len(feats)):
+            raise HTTPException(404, "no such region")
+        feature = feats[idx]
+        stack, water = {}, {}
+        for d in dates:
+            try:
+                stack[d] = provider.raster(aoi, "hh", d).path
+            except UnavailableProduct:
+                continue
+            try:
+                water[d] = provider.raster(aoi, "water", d).path
+            except UnavailableProduct:
+                pass
+        if not stack:
+            raise HTTPException(404, "no analysed passes for this region")
+        worldcover = Path(next(iter(stack.values()))).parent.parent / "context" / "worldcover.tif"
+        sampled = sample_region(feature["geometry"], stack, water, worldcover if worldcover.exists() else None)
+        props = feature.get("properties") or {}
+        explanation = props.get("explanation")
+        if isinstance(explanation, str):
+            explanation = json.loads(explanation)
+        out = region_story(sampled["dates"], sampled["hh"], sampled["hv"],
+                           sampled["water"] if water else None, sampled["landcover"], explanation,
+                           detected=(props.get("date_a"), props.get("date_b")))
+        stories[(aoi, idx)] = out
+        return out
 
     @app.get("/api/nisar/{aoi}/availability")
     def availability(aoi: str):
@@ -396,7 +454,7 @@ def create_app(
 
         data_slice = img.data[0] if img.data.ndim == 3 else img.data
         kind_type = np.float32 if asset.kind == "gray" else np.uint8
-        value_range = gray_ranges(aoi).get(layer) if asset.kind == "gray" else None
+        value_range = tuple(gray_ranges(aoi)[layer]) if asset.kind == "gray" else None
         rgb, alpha = style_render(layer, data_slice.astype(kind_type), mask=img.mask, value_range=value_range)
         png = rt_render(rgb, alpha, img_format="PNG")
         return Response(png, media_type="image/png")

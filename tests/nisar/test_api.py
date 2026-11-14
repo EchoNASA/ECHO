@@ -81,4 +81,27 @@ def test_display_range_route(tmp_path, monkeypatch):
     r = c.get("/api/nisar/grad_aoi/display-range").json()
     assert -15.0 <= r["hh"][0] < -14.0 and -2.0 < r["hh"][1] <= -1.0
     assert r["hv"][0] < r["hh"][0]
+    assert r["base_date"] in ("2026-06-01", "2026-06-13")
     assert c.get("/api/nisar/doesnotexist/display-range").status_code == 404
+
+
+def test_region_story_route(tmp_path, monkeypatch):
+    import orion.nisar.config as cfg
+    monkeypatch.setitem(cfg.AOIS, "chg_aoi", {"bbox": (0, 0, 1, 1), "track": "001A_001", "exclude_dates": [],
+                                               "dry_ref": (), "display_res_m": 20, "stretch": False, "story": "t"})
+    dates = ["2026-06-01", "2026-06-13", "2026-06-25", "2026-07-07", "2026-07-19", "2026-07-31", "2026-08-12"]
+    for i, d in enumerate(dates):
+        hh = np.full((40, 40), -10.0, np.float32)
+        if i >= 3:
+            hh[5:25, 5:25] = -3.0
+        _write_stack(tmp_path / "chg_aoi" / "stack" / f"001A_001_{d.replace('-', '')}.tif", hh, hh - 8)
+    build("chg_aoi", data_root=tmp_path)
+    c = TestClient(create_app(tmp_path))
+    n = len(c.get("/api/nisar/chg_aoi/events").json()["features"])
+    assert n >= 1
+    s = c.get("/api/nisar/chg_aoi/regions/0/story").json()
+    assert s["onset"]["date_a"] == "2026-06-25" and s["onset"]["date_b"] == "2026-07-07"
+    assert s["lasting"] is True and len(s["hh"]) == len(dates)
+    assert {x["kind"] for x in s["statements"]} >= {"measured", "hypothesis"}
+    assert c.get(f"/api/nisar/chg_aoi/regions/{n}/story").status_code == 404
+    assert c.get("/api/nisar/nope/regions/0/story").status_code == 404
