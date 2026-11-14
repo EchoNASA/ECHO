@@ -239,3 +239,25 @@ test('evidence panel loads a per-region timeline story with tagged statements', 
   assert.match(src, /hypothesis: \['c-hyp'/);
   assert.match(src, /state\.selected !== pos/);
 });
+
+test('regionAt finds the region containing a point, honours holes, prefers the smallest match', async () => {
+  const { regionList, regionAt } = await helpers();
+  const square = (x0, y0, s, hole) => ({ type: 'Polygon', coordinates: [[[x0, y0], [x0 + s, y0], [x0 + s, y0 + s], [x0, y0 + s], [x0, y0]], ...(hole ? [hole] : [])] });
+  const fc = { features: [
+    { geometry: square(0, 0, 10, [[4, 4], [6, 4], [6, 6], [4, 6], [4, 4]]), properties: { area_km2: 100 } },
+    { geometry: square(1, 1, 2), properties: { area_km2: 4 } },
+    { geometry: { type: 'MultiPolygon', coordinates: [square(20, 20, 1).coordinates] }, properties: { area_km2: 1 } },
+  ] };
+  const regions = regionList(fc);
+  assert.equal(regions[regionAt(regions, 2, 2)].idx, 1);
+  assert.equal(regions[regionAt(regions, 8, 8)].idx, 0);
+  assert.equal(regionAt(regions, 5, 5), -1);
+  assert.equal(regions[regionAt(regions, 20.5, 20.5)].idx, 2);
+  assert.equal(regionAt(regions, 50, 50), -1);
+});
+
+test('surface disturbance outline colour differs from the HH-change "brighter" colour', () => {
+  const src = fs.readFileSync(path.join(root, 'nisar.js'), 'utf8');
+  assert.doesNotMatch(src, /'surface disturbance': '#D08770'/);
+  assert.match(src, /regionAt\(state\.regions, event\.lngLat\.lng, event\.lngLat\.lat\)/);
+});

@@ -1,7 +1,7 @@
 // Generated with AI assistance (Claude Code) — reviewed by lane UI / pending human review
 import {
   h, getJSON, validDate, dayNum, daysBetween, fmtDate, fmtShort, isNum, timelineGaps, waterEntries, peakWater,
-  storySteps, explanationOf, driverOf, regionList, confidenceSegments, niceScale, tilesForBbox,
+  storySteps, explanationOf, driverOf, regionList, regionAt, confidenceSegments, niceScale, tilesForBbox,
   snapToPass, nextPassEstimate, swipeDelta, compareChips,
 } from './common.js';
 import { renderChart, renderWaterChart } from './chart.js';
@@ -23,7 +23,7 @@ const HH_UNDERLAY_OPACITY = 0.45; // derived layers draw over a dimmed HH image 
 const SIGNIFICANT_AREA_KM2 = 0.5; // map shows only regions at/above this size by default; see eventLayers()
 const DRIVERS = {
   'flooding': '#5E81AC', 'water receding': '#8FBCBB', 'flooded vegetation': '#81A1C1', 'biomass loss': '#BF616A',
-  'crop growth': '#A3BE8C', 'harvest': '#EBCB8B', 'surface disturbance': '#D08770', 'uncertain': '#D8DEE9',
+  'crop growth': '#A3BE8C', 'harvest': '#EBCB8B', 'surface disturbance': '#B48EAD', 'uncertain': '#D8DEE9',
 };
 // Independent optical cross-check: 5 real points inside nepal_gandak where someone compared our NISAR-derived
 // darkening (Sep 16 -> Sep 28) against Sentinel-2 optical water extent for the same window. Not computed by
@@ -509,10 +509,15 @@ async function initMaps() {
   state.map.on('click', event => {
     if (!state.aoi) return;
     const ids = ['events-fill', 'events-line', 'events-uncertain'].filter(id => state.map.getLayer(id));
-    const feature = state.outlines && ids.length ? state.map.queryRenderedFeatures(event.point, { layers: ids })[0] : null;
+    let feature = state.outlines && ids.length ? state.map.queryRenderedFeatures(event.point, { layers: ids })[0] : null;
+    let pos = feature ? state.regions.findIndex(r => r.idx === Number(feature.properties?._idx)) : -1;
+    // On the HH change layer the coloured pixels belong to regions too small/uncertain to outline by default:
+    // a click there still opens that region's evidence instead of only the spot chart.
+    if (pos < 0 && state.layer === 'change') {
+      pos = regionAt(state.regions, event.lngLat.lng, event.lngLat.lat);
+      if (pos >= 0) feature = state.regions[pos].feature;
+    }
     if (feature) {
-      const idx = Number(feature.properties?._idx);
-      const pos = state.regions.findIndex(r => r.idx === idx);
       if (pos >= 0) showRegion(pos);
       if (matchMedia('(max-width: 760px)').matches) return; // phone: an outline tap opens only the evidence sheet
     }

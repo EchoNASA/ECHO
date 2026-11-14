@@ -89,7 +89,10 @@ Selecting a layer:
   below every per-layer legend ("Change outline colors").
 - Clicking a drawn outline opens the evidence/explanation panel for that region (driver, mechanism,
   confidence, "can't tell" caveat). On desktop it also opens the spot chart for the clicked pixel (labelled
-  "inside R-xx"); on phones only the evidence sheet opens. Clicking bare ground opens only the spot chart.
+  "inside R-xx"); on phones only the evidence sheet opens. Clicking bare ground opens only the spot chart. On the **HH change** layer, clicking a coloured change
+  pixel that isn't under a drawn outline still opens the region it belongs to (smallest containing region,
+  including hidden small/uncertain ones; `regionAt()` in `common.js`). Surface-disturbance outlines are purple
+  (`#B48EAD`) so they can't be mistaken for HH change's amber "brighter" pixels.
 - The evidence panel ends with **"How it unfolded"** (`GET /api/nisar/{aoi}/regions/{idx}/story`, `idx` = index
   into `events.geojson` features): the region-average HH/HV over every analysed pass (linear-power mean), the
   open-water share per pass (bars), the onset window (shaded), land cover, and statements tagged MEASURED /
@@ -196,6 +199,7 @@ Selecting a layer:
 15. Story step dates missing the year on multi-year AOIs.
 16. Cursor readout kept the previous AOI's coordinates after switching area.
 17. Whole-period layers drawn over a partial-swath / raw-only HH backdrop.
+18. Orange ("brighter") HH-change pixels opened only the spot chart, never a region's findings.
 
 ## If you find something new
 

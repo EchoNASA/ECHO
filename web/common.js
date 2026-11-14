@@ -95,6 +95,35 @@ export function regionList(fc) {
     .sort((a, b) => b.area - a.area || a.idx - b.idx)
     .map((r, i) => ({ ...r, id: `R-${String(i + 1).padStart(2, '0')}` }));
 }
+function polygonsOf(geometry) {
+  if (geometry?.type === 'Polygon') return [geometry.coordinates];
+  if (geometry?.type === 'MultiPolygon') return geometry.coordinates;
+  return [];
+}
+function ringContains(ring, x, y) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i], [xj, yj] = ring[j];
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+/** Index into `regions` of the smallest region whose polygon (holes respected) contains lon/lat, else -1. Bboxes are cached on the region. */
+export function regionAt(regions, lon, lat) {
+  let best = -1;
+  regions.forEach((r, pos) => {
+    if (!r.bbox) {
+      const b = [Infinity, Infinity, -Infinity, -Infinity];
+      for (const poly of polygonsOf(r.feature?.geometry)) for (const [x, y] of poly[0] || []) { b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y); b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], y); }
+      r.bbox = b;
+    }
+    const b = r.bbox;
+    if (lon < b[0] || lon > b[2] || lat < b[1] || lat > b[3]) return;
+    if (best >= 0 && regions[best].area <= r.area) return;
+    if (polygonsOf(r.feature.geometry).some(([outer, ...holes]) => outer && ringContains(outer, lon, lat) && !holes.some(hole => ringContains(hole, lon, lat)))) best = pos;
+  });
+  return best;
+}
 /** Heuristic confidence (0..1) as filled segments out of five; null when unavailable. */
 export function confidenceSegments(conf) { return isNum(conf) ? Math.round(Math.max(0, Math.min(1, conf)) * 5) : null; }
 
