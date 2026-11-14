@@ -189,14 +189,28 @@ function legendBody(key, compact = false) {
   }
   return out;
 }
+function driverLegend() {
+  // Persistent reference for the colored outlines drawn on the map (events-fill/events-line in eventLayers()):
+  // previously the only way to learn an outline's meaning was a floating text label repeated over every
+  // region (removed - see updateRegionLabels()) or clicking each one individually. One color key here covers
+  // every outline on the map regardless of which base layer or date is selected.
+  return [
+    h('div', { class: 'row-between' }, h('span', { class: 'eyebrow' }, 'Change outline colors'), h('span', { class: 'mono fine' }, 'driver')),
+    h('div', { class: 'legend-rows' }, Object.entries(DRIVERS).map(([label, color]) => {
+      const sw = h('span', { class: 'chip-sw' }); sw.style.background = color;
+      if (label === 'uncertain') sw.style.cssText += 'background:none;border:1.5px dashed ' + color;
+      return h('div', {}, sw, titleCase(label));
+    })),
+  ];
+}
 function renderLegend() {
   const key = state.layer, info = state.layers[key];
-  if (!info) { $('legend').replaceChildren(); return; }
+  if (!info) { $('legend').replaceChildren(...driverLegend()); return; }
   const more = h('details', {}, h('summary', {}, (() => { const s = svgIcon('M12 11v6M12 7.5h.01', { size: 14 }); const c = document.createElementNS(SVGNS, 'circle'); c.setAttribute('cx', 12); c.setAttribute('cy', 12); c.setAttribute('r', 9); s.prepend(c); return s; })(), 'What does this mean?'),
     h('p', {}, info.explain || 'No description available.'));
   $('legend').replaceChildren(
     h('div', { class: 'row-between' }, h('span', { class: 'eyebrow' }, `Legend · ${info.title || key}`), h('span', { class: 'mono fine' }, layerUnit(key))),
-    ...legendBody(key), more);
+    ...legendBody(key), more, h('hr', { class: 'legend-sep' }), ...driverLegend());
 }
 function setLayer(key) {
   if (!layerAvailable(key)) return;
@@ -562,18 +576,11 @@ function highlightRegion() {
 }
 function updateRegionLabels() {
   state.labels.forEach(m => m.remove()); state.labels = [];
-  if (!state.ready || !state.outlines || !window.maplibregl) return;
-  // Largest named-driver regions first, capped so the map stays readable. Uncertain regions get no label here:
-  // the dashed outline (events-uncertain layer) already marks "uncertain" on the map, so stacking an identical
-  // "UNCERTAIN ?" text box over every one of them (all of them, when an AOI has no WorldCover layer yet) just
-  // clutters the view with redundant copies of the same word instead of adding information.
-  for (const r of state.regions.filter(r => driverOf(r.feature) !== 'uncertain').slice(0, 30)) {
-    const p = r.feature.properties || {}; if (!isNum(p.cx) || !isNum(p.cy)) continue;
-    const d = driverOf(r.feature), color = DRIVERS[d] || DRIVERS.uncertain;
-    const el = h('div', { class: 'region-label mono', 'aria-hidden': 'true' }, d.toUpperCase());
-    el.style.borderColor = color; el.style.color = color;
-    state.labels.push(new maplibregl.Marker({ element: el, anchor: 'bottom', offset: [0, -4] }).setLngLat([p.cx, p.cy]).addTo(state.map));
-  }
+  // Previously drew a floating text box ("FLOODED VEGETATION", "BIOMASS LOSS", ...) over up to 30 regions -
+  // with hundreds of real speckle-driven regions, these piled up into unreadable overlapping text. The
+  // colored outline (events-fill/events-line, by driver colour) already carries this on the map; the
+  // driver-to-colour mapping now lives once, persistently, in the legend panel (driverLegend()) instead of
+  // being repeated as a label over every single region.
 }
 function toggleEvents() {
   for (const id of ['events-fill', 'events-line', 'events-uncertain', 'events-selected']) {

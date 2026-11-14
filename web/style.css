@@ -171,6 +171,7 @@ kbd { font-family: var(--font-mono); font-size: 11px; padding: 1px 5px; border: 
 .row-btn .u { font-family: var(--font-mono); font-size: 11px; color: var(--n4); }
 .legend { margin: 12px 4px 8px; padding: 12px; background: rgba(36,41,51,.6); border: 1px solid var(--n3); border-radius: 10px; display: flex; flex-direction: column; gap: 10px; }
 .legend:empty { display: none; }
+.legend-sep { border: none; border-top: 1px solid var(--n3); margin: 2px 0; }
 .grad { height: 10px; border-radius: 3px; border: 1px solid var(--n3); }
 .ticks { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--n4); margin-top: 5px; }
 .legend-ends { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--n4); margin-top: 4px; text-transform: capitalize; }
