@@ -143,8 +143,11 @@ Selecting a layer:
 - **`nepal_rasuwa` has no WorldCover layer fetched yet** — every event's driver explanation is "uncertain"
   for this AOI specifically (not a bug: the land-cover-dependent rules in `explain.py` correctly have
   nothing to go on).
-- **Flooded vegetation layer is N/A for both AOIs** — no per-date `fv.tif` has been built yet; the layer
-  button is correctly disabled, not broken.
+- **Flooded vegetation layer is N/A for `nepal_rasuwa`** (and any AOI with no WorldCover context raster) —
+  the detection rule is land-cover-dependent, so without WorldCover it has nothing to go on; the layer
+  button is correctly disabled there, not broken. It IS real and enabled for `nepal_gandak` now (computed
+  against `2026-10-10`, this cohort's driest date, used as a practical stand-in for the AOI's configured
+  `dry_ref` since that date is on a grid-incompatible cohort).
 - **A small, not-yet-root-caused intermittent 404** sometimes appears in the browser console. Every
   instance investigated so far traced to a legitimate "no file for this layer/date" request (the same honest
   gap as the raw-only dates above), just hit via MapLibre's own zoom-transition tile retries, not a code bug.
@@ -163,6 +166,8 @@ Selecting a layer:
 8. Chart rendering an invisible single-point segment next to a mission-gap band.
 9. World-outline basemap fill rendering at an imperceptible contrast.
 10. Left-side compare card missing a close button the right side had.
+11. Findings/legend covered only the water-mask layer — HH/HV brightness trend and a real flooded-vegetation
+    layer are now computed too, plus an "Integrated findings" narrative paragraph combining all layers.
 
 ## If you find something new
 
