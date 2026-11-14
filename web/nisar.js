@@ -881,8 +881,8 @@ function showRegion(pos, fly = false) {
     h('div', {}, h('div', { class: 'row-gap' }, driverChip(d), h('span', { class: 'mono fine' }, 'PROPOSED DRIVER')),
       h('h2', { class: 'ev-title' }, unc ? 'No single cause fits these numbers' : (e.mechanism || 'No physical mechanism has been established.')),
       h('p', { class: 'ev-sub' }, dir ? `This region got ${dir} in HH between the two passes.${unc ? ' The radar change is measured; its cause is uncertain.' : ''}` : 'Direction of change not recorded.')),
-    h('div', { id: 'ev-story', class: 'ev-story' }, h('div', { class: 'ev-story-h' }, 'How it unfolded'),
-      h('p', { class: 'status-line' }, 'Reading this region across every analysed pass…')),
+    h('div', { id: 'ev-story', class: 'ev-story', 'aria-live': 'polite' }, h('div', { class: 'ev-story-h' }, `How ${r.id} unfolded`),
+      h('p', { class: 'status-line' }, `Reading ${r.id} across every analysed pass…`)),
     h('div', { class: 'facts' },
       fact('Between passes', `${fmtShort(p.date_a)} → ${fmtShort(p.date_b)}`, days != null ? h('div', { class: 's' }, `${days}-DAY WINDOW`) : null),
       fact('Area', `${fmt(p.area_km2)} km²`, h('div', { style: 'margin-top:4px' }, h('span', { class: 'badge b-est', style: 'height:17px;font-size:9px' }, 'Estimate'))),
@@ -903,25 +903,32 @@ function showRegion(pos, fly = false) {
       h('a', { class: 'btn', href: areaPath('events.geojson'), download: `${state.aoi.name}-events.geojson`, onclick: savedConfirm }, svgIcon(ICON.download, { size: 15 }), 'GeoJSON')));
   setView('evidence'); openSheet();
   if (fly && state.ready && isNum(p.cx) && isNum(p.cy)) state.map.easeTo({ center: [p.cx, p.cy], duration: ms(500) });
-  loadRegionStory(pos, r.idx);
+  loadRegionStory(pos, r.idx, r.id);
 }
 const STORY_KIND = { measured: ['c-meas', 'tag c8', '● MEASURED'], reported: ['c-ext', 'tag', '↗ REPORTED'], hypothesis: ['c-hyp', 'tag c15', '? HYPOTHESIS'] };
 const VERDICT = { supports: 'The timing supports the proposed driver.', questions: 'The timing questions the proposed driver.' };
-async function loadRegionStory(pos, idx) {
+async function loadRegionStory(pos, idx, rid) {
   const generation = state.generation, aoi = state.aoi;
   let s;
   try { s = await getJSON(areaPath(`regions/${idx}/story`, aoi)); } catch (error) {
-    if (generation === state.generation && state.selected === pos && $('ev-story')) $('ev-story').replaceChildren(h('div', { class: 'ev-story-h' }, 'How it unfolded'), h('p', { class: 'status-line' }, `Timeline unavailable: ${error.message}`));
+    if (generation === state.generation && state.selected === pos && $('ev-story')) $('ev-story').replaceChildren(h('div', { class: 'ev-story-h' }, `How ${rid} unfolded`), h('p', { class: 'status-line' }, `Timeline unavailable: ${error.message}`));
     return;
   }
   if (generation !== state.generation || state.selected !== pos || !$('ev-story')) return;
   const svg = storyChart(s);
   const statements = (Array.isArray(s.statements) ? s.statements : []).filter(x => STORY_KIND[x?.kind] && typeof x.text === 'string');
-  $('ev-story').replaceChildren(
-    h('div', { class: 'ev-story-h' }, 'How it unfolded', h('span', { class: 'mono fine' }, ' · REGION AVERAGE')),
+  const o = s.onset;
+  const main = o && validDate(o.date_a) && validDate(o.date_b) && isNum(o.d_hh)
+    ? `Main change ${fmtShort(o.date_a)} → ${fmtShort(o.date_b)} · HH ${o.d_hh > 0 ? '+' : '−'}${Math.abs(o.d_hh).toFixed(1)} dB` : null;
+  const box = $('ev-story');
+  box.replaceChildren(...[
+    h('div', { class: 'ev-story-h' }, `How ${rid} unfolded`, h('span', { class: 'mono fine' }, ' · REGION AVERAGE')),
+    main ? h('div', { class: 'mono ev-story-main' }, main) : null,
     svg,
     VERDICT[s.consistency] ? h('p', { class: `ev-verdict v-${s.consistency}` }, VERDICT[s.consistency]) : null,
-    ...statements.map(x => { const [frame, tag, label] = STORY_KIND[x.kind]; return h('div', { class: `claim ${frame}` }, h('span', { class: tag }, label), h('span', {}, x.text)); }));
+    ...statements.map(x => { const [frame, tag, label] = STORY_KIND[x.kind]; return h('div', { class: `claim ${frame}` }, h('span', { class: tag }, label), h('span', {}, x.text)); }),
+  ].filter(Boolean));
+  box.classList.remove('ev-story-in'); void box.offsetWidth; box.classList.add('ev-story-in');
 }
 /** Compact region timeline sized for the evidence panel: HH (solid), HV (dashed), open-water share (bars), onset window shaded. */
 function storyChart(s) {

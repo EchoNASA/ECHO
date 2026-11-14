@@ -519,3 +519,7 @@ button.tile:hover { border-color: rgba(136,192,208,.5); }
 .ev-verdict { font-size: 12.5px; font-weight: 500; }
 .ev-verdict.v-supports { color: var(--n8, #88C0D0); }
 .ev-verdict.v-questions { color: #D08770; }
+.ev-story-main { font-size: 11.5px; color: #EBCB8B; letter-spacing: .02em; }
+.ev-story-in { animation: ev-story-in .45s ease-out; }
+@keyframes ev-story-in { from { opacity: .35; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .ev-story-in { animation: none; } }
