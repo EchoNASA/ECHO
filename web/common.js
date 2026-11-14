@@ -178,3 +178,120 @@ export function compareChips(dates, gaps) {
   });
   return out;
 }
+
+// ---- Honesty / normalisation helpers (lane UI) ----
+/** String or array of strings -> array of non-empty strings (API fields drift between the two shapes). */
+export function asList(v) {
+  const list = Array.isArray(v) ? v : typeof v === 'string' ? [v] : [];
+  return list.filter(x => typeof x === 'string' && x.trim());
+}
+/** 'real' only when the dataset record says so; demo/synthetic or a missing record are never shown as real. */
+export function provenanceOf(dataset) {
+  if (!dataset || typeof dataset !== 'object') return 'unknown';
+  return dataset.mode === 'demo' || dataset.synthetic === true ? 'synthetic' : 'real';
+}
+/** Date pair the change layer covers: availability first, else the single summary.changes item; null when unknown. */
+export function changePairOf(availability, summary) {
+  const info = availability?.layers?.change;
+  if (validDate(info?.date_a) && validDate(info?.date_b)) return [info.date_a, info.date_b];
+  const items = (Array.isArray(summary?.changes) ? summary.changes : []).filter(c => validDate(c?.date_a) && validDate(c?.date_b));
+  return items.length === 1 ? [items[0].date_a, items[0].date_b] : null;
+}
+/** True when a data gap [start, end, reason] falls between the two dates. */
+export function pairSpansGap(a, b, gaps) {
+  if (!validDate(a) || !validDate(b)) return false;
+  const [lo, hi] = [a, b].sort();
+  return (gaps || []).some(g => Array.isArray(g) && validDate(g[0]) && validDate(g[1]) && dayNum(g[0]) < dayNum(hi) && dayNum(g[1]) > dayNum(lo));
+}
+/** Message for a failed spot-chart request, keyed on the API's `detail` text rather than assuming one cause. */
+export function spotErrorMessage(error) {
+  const detail = String(error?.message || '');
+  if (error?.status !== 404) return `Could not load this location: ${detail}`;
+  if (/swath/i.test(detail)) return 'That spot is outside the radar swath, so there’s no data there.';
+  if (/outside|coverage/i.test(detail)) return 'That spot is outside the data for this area. Click inside the area’s data.';
+  if (/unknown|aoi|area/i.test(detail)) return 'The server does not know this study area (it may have been removed). Reload the page.';
+  return `No data for that spot${detail ? ` (${detail})` : ''}.`;
+}
+
+// ---- Flood check points (lane UI) ----
+/** Single-pixel HH drop (dB, positive) at/above which a check point counts as a drop. Set by the UI task brief, not config.py. */
+export const CHECK_DROP_DB = 3;
+const isBbox = b => Array.isArray(b) && b.length === 4 && b.every(isNum) && b[0] < b[2] && b[1] < b[3];
+/** [lon0,lat0,lon1,lat1] -> [[west,south],[east,north]] for map.fitBounds, or null when invalid. */
+export function bboxBounds(bbox) { return isBbox(bbox) ? [[bbox[0], bbox[1]], [bbox[2], bbox[3]]] : null; }
+/** Closed GeoJSON ring for a bbox, or null. */
+export function bboxRing(bbox) {
+  return isBbox(bbox) ? [[bbox[0], bbox[1]], [bbox[2], bbox[1]], [bbox[2], bbox[3]], [bbox[0], bbox[3]], [bbox[0], bbox[1]]] : null;
+}
+const datePair = v => (Array.isArray(v) && v.length === 2 && validDate(v[0]) && validDate(v[1]) ? [v[0], v[1]] : null);
+/** Valid check points of an AOI record, ordered by rank. Absent / malformed `checkpoints` -> []. */
+export function checkpointsOf(aoi) {
+  const raw = Array.isArray(aoi?.checkpoints) ? aoi.checkpoints : [];
+  const out = [];
+  raw.forEach((item, i) => {
+    if (!item || typeof item !== 'object' || !isBbox(item.bbox) || item.id == null) return;
+    const [w, s, e, n] = item.bbox;
+    const point = Array.isArray(item.point) && item.point.length === 2 && item.point.every(isNum) ? item.point : [(w + e) / 2, (s + n) / 2];
+    const rank = isNum(item.rank) ? item.rank : i + 1, check = item.check && typeof item.check === 'object' ? item.check : {};
+    out.push({
+      ...item, id: String(item.id), rank, point, bbox: item.bbox.slice(),
+      name: typeof item.name === 'string' && item.name ? item.name : `Check point ${rank}`,
+      country: typeof item.country === 'string' ? item.country : '',
+      status: typeof item.status === 'string' && item.status ? item.status : 'candidate',
+      evidence: item.evidence && typeof item.evidence === 'object' ? item.evidence : {},
+      waterDates: datePair(check.water_dates), changePair: datePair(check.change_pair),
+      recoveryDate: validDate(check.recovery_date) ? check.recovery_date : null,
+      expect: typeof check.expect === 'string' ? check.expect : '',
+      realCheck: realCheckOf(item.real_check),
+    });
+  });
+  return out.sort((a, b) => a.rank - b.rank);
+}
+/** Recorded check against the real GCOV stack: {checkedOn, pinDhhDb, waterPct [before, after], result} or null. */
+export function realCheckOf(rc) {
+  if (!rc || typeof rc !== 'object' || !validDate(rc.checked_on) || !isNum(rc.pin_dhh_db)) return null;
+  const w = Array.isArray(rc.water_pct) && rc.water_pct.length === 2 && rc.water_pct.every(isNum) ? rc.water_pct.slice() : null;
+  const result = rc.result === 'supported' || rc.result === 'not_confirmed' ? rc.result : null;
+  return result ? { checkedOn: rc.checked_on, pinDhhDb: rc.pin_dhh_db, waterPct: w, result } : null;
+}
+/** Badge text + class for a check point's status ("supported" / "not_confirmed" / anything else = candidate). */
+export function checkpointBadge(status) {
+  if (status === 'supported') return { text: 'SUPPORTED', cls: 'b-ok' };
+  if (status === 'not_confirmed') return { text: 'NOT CONFIRMED', cls: 'b-err' };
+  return { text: 'CANDIDATE', cls: 'b-cand' };
+}
+/** e.g. "Real-data check 14 Nov 2026: HH at pin −5.0 dB · water in box 9 → 40 % (estimate)"; '' if none recorded. */
+export function checkpointRealCheckLine(item) {
+  const rc = item?.realCheck;
+  if (!rc) return '';
+  const d = fmtDate(rc.checkedOn);
+  const sign = rc.pinDhhDb > 0 ? '+' : rc.pinDhhDb < 0 ? '−' : '';
+  const parts = [`HH at pin ${sign}${Math.abs(rc.pinDhhDb).toFixed(1)} dB`];
+  if (rc.waterPct) parts.push(`water in box ${Math.round(rc.waterPct[0])} → ${Math.round(rc.waterPct[1])} % (estimate)`);
+  return `Real-data check ${d}: ${parts.join(' · ')}`;
+}
+const km = v => v.toLocaleString('en-US', { maximumFractionDigits: 1 });
+/** One-line evidence summary, e.g. "Radar: 18 km² darker · Sentinel-2 water 8.6 → 18.7 km²"; only parts that exist. */
+export function checkpointEvidenceLine(item) {
+  const ev = item?.evidence || {}, parts = [];
+  if (isNum(ev.nisar_dark_km2)) parts.push(`Radar: ${km(ev.nisar_dark_km2)} km² darker`);
+  const b = ev.s2_before?.water_km2, a = ev.s2_after?.water_km2;
+  if (isNum(b) && isNum(a)) parts.push(`Sentinel-2 water ${km(b)} → ${km(a)} km²`);
+  return parts.join(' · ');
+}
+/**
+ * Single-pixel verdict from a spot series: HH on `d1` minus HH on `d0`.
+ * status 'drop' (delta <= -CHECK_DROP_DB), 'none', or 'nodata' (date missing from the series or null/NaN there).
+ */
+export function checkpointVerdict(series, d0, d1) {
+  const dates = Array.isArray(series?.dates) ? series.dates : [], hh = Array.isArray(series?.hh) ? series.hh : [];
+  const at = d => { const i = dates.indexOf(d); return i >= 0 && isNum(hh[i]) ? hh[i] : null; };
+  const v0 = at(d0), v1 = at(d1);
+  if (v0 == null || v1 == null) return { status: 'nodata', delta: null, hh0: v0, hh1: v1 };
+  const delta = v1 - v0;
+  return { status: delta <= -CHECK_DROP_DB ? 'drop' : 'none', delta, hh0: v0, hh1: v1 };
+}
+export const fmtDeltaDb = d => (isNum(d) ? `${d < 0 ? '−' : '+'}${Math.abs(d).toFixed(1)} dB` : 'n/a');
+export function verdictLabel(v) {
+  return v.status === 'drop' ? `drop found (≥${CHECK_DROP_DB} dB)` : v.status === 'none' ? 'no clear drop' : 'no data on one of the dates (stripe or gap)';
+}

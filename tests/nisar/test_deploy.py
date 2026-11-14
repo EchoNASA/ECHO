@@ -34,24 +34,24 @@ def test_app_serves_demo_contract_and_partial_bundle(demo_client, tmp_path):
     assert routes["/healthz"]() == {"status": "ok"}
     assert routes["/readyz"]()["mode"] == "demo"
     assert routes["/api/nisar/dataset"]()["synthetic"] is True
-    assert routes["/api/nisar/aois"]()[0]["name"] == "demo_gandak"
-    availability = routes["/api/nisar/{aoi}/availability"]("demo_gandak")
+    assert routes["/api/nisar/aois"]()[0]["name"] == "demo_synthetic"
+    availability = routes["/api/nisar/{aoi}/availability"]("demo_synthetic")
     assert availability["status"] == "ready"
-    assert routes["/api/nisar/{aoi}/series"]("demo_gandak", 87.01, 27.55)["dates"]
-    csv = routes["/api/nisar/{aoi}/series.csv"]("demo_gandak", 87.01, 27.55)
-    assert csv.headers["Content-Disposition"].startswith('attachment; filename="demo_gandak_demo_')
-    events = routes["/api/nisar/{aoi}/events.geojson"]("demo_gandak")
+    assert routes["/api/nisar/{aoi}/series"]("demo_synthetic", 87.01, 27.55)["dates"]
+    csv = routes["/api/nisar/{aoi}/series.csv"]("demo_synthetic", 87.01, 27.55)
+    assert csv.headers["Content-Disposition"].startswith('attachment; filename="demo_synthetic_demo_')
+    events = routes["/api/nisar/{aoi}/events.geojson"]("demo_synthetic")
     assert json.loads(events.body)["echo:mode"] == "demo"
 
     partial_root = make_demo(tmp_path / "partial", seed=28, partial=True)
     partial_app = create_app(provider=DemoProvider(Bundle.load(partial_root)))
     partial_routes = {route.path: route.endpoint for route in partial_app.routes if hasattr(route, "endpoint")}
-    partial = partial_routes["/api/nisar/{aoi}/availability"]("demo_gandak")
+    partial = partial_routes["/api/nisar/{aoi}/availability"]("demo_synthetic")
     assert partial["status"] == "partial"
     assert partial["layers"]["hh"]["dates"]
     assert partial["layers"]["moves"]["available"] is False
     with pytest.raises(HTTPException) as error:
-        partial_routes["/api/nisar/{aoi}/summary"]("demo_gandak")
+        partial_routes["/api/nisar/{aoi}/summary"]("demo_synthetic")
     assert error.value.status_code == 404
 
 
@@ -64,3 +64,25 @@ def test_startup_rejects_mode_mismatch(monkeypatch, tmp_path):
 
     with pytest.raises(Exception, match="RealProvider requires"):
         create_serving_app()
+
+
+def test_fetch_all_allowlist_and_budget_refuse_before_download(tmp_path):
+    from orion.nisar.config import manifest
+    from scripts import nisar_fetch_all as fetch
+
+    gandak = manifest("nepal_gandak")
+    all_dates = fetch.planned_dates("nepal_gandak", gandak)
+    total = fetch.check_run_allowed("nepal_gandak", gandak, all_dates)
+    assert 50 < total < fetch.DEFAULT_MAX_GB
+    with pytest.raises(SystemExit, match="max-gb"):
+        fetch.check_run_allowed("nepal_gandak", gandak, all_dates, max_gb=10)
+    rasuwa = manifest("nepal_rasuwa")
+    with pytest.raises(SystemExit, match="allowlist"):
+        fetch.check_run_allowed("nepal_rasuwa", rasuwa, fetch.planned_dates("nepal_rasuwa", rasuwa))
+    with pytest.raises(SystemExit, match="max-gb"):  # allowlisted explicitly, but still over budget
+        fetch.check_run_allowed("nepal_rasuwa", rasuwa, fetch.planned_dates("nepal_rasuwa", rasuwa),
+                                allowed_aois=("nepal_rasuwa",))
+    # Dates whose stack COG already exists are not counted against the budget.
+    d0 = all_dates[0]
+    (tmp_path / f"{gandak['track']}_{d0.replace('-', '')}.tif").write_bytes(b"x")
+    assert d0 not in fetch.planned_dates("nepal_gandak", gandak, stack_dir=tmp_path)

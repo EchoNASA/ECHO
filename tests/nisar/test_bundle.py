@@ -158,3 +158,112 @@ def test_bundle_rejects_mode_conflict(minimal_valid_bundle):
 
     with pytest.raises(InvalidBundle, match="Mode 'demo' requires synthetic: true"):
         Bundle.load(bundle_dir)
+
+
+def _write_json(bundle_dir, manifest, rel, payload, register=True):
+    p = bundle_dir / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(payload))
+    if register:
+        manifest["files"][rel] = {"sha256": compute_file_sha256(p), "bytes": p.stat().st_size}
+
+
+def test_bundle_rejects_unregistered_summary_events_and_assets(minimal_valid_bundle):
+    bundle_dir, manifest = minimal_valid_bundle
+    aoi = manifest["aois"][0]
+    _write_json(bundle_dir, manifest, "aois/test_aoi/products/summary.json", {"aoi": "test_aoi"}, register=False)
+    aoi["summary_path"] = "aois/test_aoi/products/summary.json"
+    (bundle_dir / "bundle.json").write_text(json.dumps(manifest))
+    with pytest.raises(InvalidBundle, match="not registered"):
+        Bundle.load(bundle_dir)
+    with pytest.raises(InvalidBundle, match="not registered"):
+        Bundle.load(bundle_dir, verify_checksums=False)
+
+    _write_json(bundle_dir, manifest, "aois/test_aoi/products/summary.json", {"aoi": "test_aoi"})
+    _write_json(bundle_dir, manifest, "aois/test_aoi/products/events.geojson",
+                {"type": "FeatureCollection", "features": []}, register=False)
+    aoi["events_path"] = "aois/test_aoi/products/events.geojson"
+    (bundle_dir / "bundle.json").write_text(json.dumps(manifest))
+    with pytest.raises(InvalidBundle, match="not registered"):
+        Bundle.load(bundle_dir)
+
+    _write_json(bundle_dir, manifest, "aois/test_aoi/products/events.geojson",
+                {"type": "FeatureCollection", "features": []})
+    (bundle_dir / "bundle.json").write_text(json.dumps(manifest))
+    assert Bundle.load(bundle_dir).summaries["test_aoi"] == {"aoi": "test_aoi"}
+
+    del manifest["files"]["aois/test_aoi/stack/2026-09-28.tif"]
+    (bundle_dir / "bundle.json").write_text(json.dumps(manifest))
+    with pytest.raises(InvalidBundle, match="not registered"):
+        Bundle.load(bundle_dir)
+
+
+def test_bundle_rejects_registered_file_without_checksum(minimal_valid_bundle):
+    bundle_dir, manifest = minimal_valid_bundle
+    manifest["files"]["provenance.json"].pop("sha256")
+    (bundle_dir / "bundle.json").write_text(json.dumps(manifest))
+    with pytest.raises(InvalidBundle, match="sha256"):
+        Bundle.load(bundle_dir, verify_checksums=False)
+
+
+@pytest.mark.parametrize("flag,field", [("summary_available", "summary_path"),
+                                        ("events_available", "events_path")])
+def test_bundle_rejects_advertised_but_missing_summary_or_events(minimal_valid_bundle, flag, field):
+    bundle_dir, manifest = minimal_valid_bundle
+    manifest["aois"][0]["availability"][flag] = True
+    (bundle_dir / "bundle.json").write_text(json.dumps(manifest))
+    with pytest.raises(InvalidBundle, match=flag):
+        Bundle.load(bundle_dir)
+    manifest["aois"][0][field] = "aois/test_aoi/products/missing.json"
+    manifest["files"]["aois/test_aoi/products/missing.json"] = {"sha256": "0" * 64}
+    (bundle_dir / "bundle.json").write_text(json.dumps(manifest))
+    with pytest.raises(InvalidBundle, match="missing"):
+        Bundle.load(bundle_dir)
+
+
+def _tiny_gandak_root(tmp_path, dates):
+    import numpy as np
+    import rasterio
+    from rasterio.transform import Affine
+
+    stack_dir = tmp_path / "nisar" / "nepal_gandak" / "stack"
+    stack_dir.mkdir(parents=True)
+    for i, d in enumerate(dates):
+        hh = np.full((30, 30), -8.0, np.float32)
+        hh[:, :3] = -25.0
+        if d == "2026-09-28":
+            hh[10:20, 10:20] = -24.0
+        stack = np.stack([hh, np.full((30, 30), -18.0, np.float32)])
+        with rasterio.open(stack_dir / f"149D_075_{d.replace('-', '')}.tif", "w", driver="GTiff",
+                           dtype="float32", count=2, height=30, width=30, crs="EPSG:32644",
+                           transform=Affine(20, 0, 300000.0, 0, -20, 3010000.0), nodata=float("nan")) as dst:
+            dst.write(stack)
+    return tmp_path / "nisar"
+
+
+def test_real_bundle_packs_only_the_configured_cohort(tmp_path):
+    from orion.nisar.build import build
+    from orion.nisar.config import aoi
+    from scripts.nisar_make_real_bundle import make_real_bundle
+
+    cohort = aoi("nepal_gandak")["analysis_dates"]
+    data = _tiny_gandak_root(tmp_path, cohort + ["2026-10-22"])  # 10-22 is config 4005: raw only
+    build("nepal_gandak", data_root=data)  # no selected_dates: defaults to the configured cohort
+    bundle = Bundle.load(make_real_bundle(tmp_path, data))
+    avail = bundle.availability_map["nepal_gandak"]
+    assert avail["analysis_dates"] == cohort
+    assert avail["layers"]["fv"]["per_date"] is True
+    assert (avail["layers"]["change"]["date_a"], avail["layers"]["change"]["date_b"]) == tuple(cohort[-2:])
+    assert bundle.summaries["nepal_gandak"]["provenance"]["selected_dates"] == cohort
+
+
+def test_real_bundle_refuses_products_built_from_another_cohort(tmp_path):
+    from orion.nisar.build import build
+    from orion.nisar.config import aoi
+    from scripts.nisar_make_real_bundle import make_real_bundle
+
+    cohort = aoi("nepal_gandak")["analysis_dates"]
+    data = _tiny_gandak_root(tmp_path, cohort)
+    build("nepal_gandak", data_root=data, selected_dates=cohort[:-1])
+    with pytest.raises(ValueError, match="analysis cohort"):
+        make_real_bundle(tmp_path, data)

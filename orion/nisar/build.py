@@ -25,7 +25,7 @@ from orion.nisar.config import (CHANGE_DB, FV_CLASSES, FV_RISE_DB, MIN_OBS_MOVE,
 from orion.nisar.config import manifest as get_manifest
 from orion.nisar.explain import Evidence, explain
 from orion.nisar.findings import narrative
-from orion.nisar.moves import MOVES, classify
+from orion.nisar.moves import MOVES, classify, move_limits
 from orion.nisar.water import water_mask, water_threshold
 from orion.nisar.water_screen import SHADOW_LIKELY, dem_path, load_screen, permanent_water_path
 
@@ -87,6 +87,22 @@ def _check_compatible_modes(aoi_name, dates):
                           f"{distinct}; pass selected_dates to pick one compatible config")
 
 
+def _gap_reason(date_a, date_b):
+    """Reason string if the pair's interval overlaps a known mission outage (MISSION_GAPS), else None. A change
+    across an outage compares dates further apart than the series' usual revisit, so it is flagged, not hidden."""
+    for start, end, why in MISSION_GAPS:
+        if date_a < end and start < date_b:
+            return f"{why} ({start} to {end}) falls between these dates; the change covers a longer interval"
+    return None
+
+
+def _water_flag(frac):
+    """Event-level water yes/no from the fraction of its pixels that are water (majority rule); None if unknown."""
+    if frac is None:
+        return None
+    return bool(frac >= 0.5)
+
+
 def _cache_key(dated_paths, selected_dates, omitted_dates, exclude_dates, context_paths=()):
     """Identity of everything that can change the output: input file contents (mtime+size) and the processing
     config/code (CHANGE_DB plus every .py file's mtime in this package, so a code edit also invalidates a
@@ -119,6 +135,13 @@ def build(aoi_name, data_root=None, selected_dates=None):
 
     available_dates = [d for d, _ in dated_paths]
     omitted_dates = []
+    if selected_dates is None and cfg.get("analysis_dates"):
+        # Default to the AOI's configured compatible cohort (e.g. Gandak's config-2005 dates) rather than every
+        # downloaded date, which can mix incompatible catalogue configs. Only dates actually on disk are used.
+        selected_dates = [d for d in cfg["analysis_dates"] if d in available_dates]
+        if not selected_dates:
+            return BuildResult(out_dir, f"none of {aoi_name}'s analysis_dates {cfg['analysis_dates']} have a "
+                                        f"stack COG under {stack_dir}")
     if selected_dates is not None:
         missing = [d for d in selected_dates if d not in available_dates]
         if missing:
@@ -161,12 +184,14 @@ def build(aoi_name, data_root=None, selected_dates=None):
     # Terrain screen (water_screen.py): where a DEM exists, dark pixels on slopes where still water can't rest
     # become class 2 "likely radar shadow" and are not counted as water.
     screen = load_screen(aoi_dir, transform, crs, hh.shape[1:])
+    water_masks = []
     for i, d in enumerate(dates):
-        thr = water_threshold(hh[i])
+        thr = water_threshold(hh[i])  # refit per date (Otsu), so water areas are estimates, not one fixed cut
         m = water_mask(hh[i], thr)
         if screen is not None:
             m = screen.apply(m)
             dark_on_slope_km2[d] = round(float((m == SHADOW_LIKELY).sum()) * px_km2, 6)
+        water_masks.append(m)
         water_km2[d] = round(float((m == 1).sum()) * px_km2, 6)
         # "water" categorical layer as its own small GeoTIFF; "hh"/"hv" are served straight from the stack COG
         # (orion/nisar/api.py reads band 1/2 of <track>_<date>.tif directly) — no separate file needed for those.
@@ -243,28 +268,36 @@ def build(aoi_name, data_root=None, selected_dates=None):
         d_hh = db_change(hh[i], hh[i + 1])
         d_hv = db_change(hv[i], hv[i + 1])
         cls = change_class(d_hh, CHANGE_DB)
-        feats = change_events(cls, d_hh, d_hv, transform, epsg)
+        feats = change_events(cls, d_hh, d_hv, transform, epsg,
+                              water_before=water_masks[i], water_after=water_masks[i + 1])
+        gap = _gap_reason(dates[i], dates[i + 1])
         for f in feats:
-            f["properties"]["date_a"], f["properties"]["date_b"] = dates[i], dates[i + 1]
-            wc = _worldcover_at(f["properties"]["cx"], f["properties"]["cy"])
-            ev = Evidence(d_hh=f["properties"]["d_hh"], d_hv=f["properties"]["d_hv"], worldcover=wc)
+            props = f["properties"]
+            props["date_a"], props["date_b"] = dates[i], dates[i + 1]
+            props["spans_gap"], props["gap_reason"] = gap is not None, gap
+            wc = _worldcover_at(props["cx"], props["cy"])
+            ev = Evidence(d_hh=props["d_hh"], d_hv=props["d_hv"], worldcover=wc,
+                          water_before=_water_flag(props.get("water_before_frac")),
+                          water_after=_water_flag(props.get("water_after_frac")))
             x = explain(ev)
-            f["properties"]["explanation"] = {
+            props["explanation"] = {
                 "driver": x.driver, "mechanism": x.mechanism, "confidence": x.confidence,
-                "because": x.because, "cant_tell": x.cant_tell,
+                # API contract: both are lists of plain strings (explain.py keeps cant_tell as one sentence).
+                "because": [str(b) for b in x.because],
+                "cant_tell": [x.cant_tell] if isinstance(x.cant_tell, str) and x.cant_tell
+                else [str(c) for c in (x.cant_tell or [])],
             }
         all_events.extend(feats)
         inc_km2 = round(float((cls == 1).sum()) * px_km2, 6)
         dec_km2 = round(float((cls == 2).sum()) * px_km2, 6)
-        change_summary.append({"date_a": dates[i], "date_b": dates[i + 1], "inc_km2": inc_km2, "dec_km2": dec_km2})
+        change_summary.append({"date_a": dates[i], "date_b": dates[i + 1], "inc_km2": inc_km2, "dec_km2": dec_km2,
+                               "spans_gap": gap is not None, "gap_reason": gap})
         if i == len(dates) - 2:  # the most recent pair is what the dashboard's "change" layer shows
             _write_u8_geotiff(out_dir / "change.tif", cls, crs, transform, nodata=255)
 
     moves_pct = {}
-    if len(dates) < MIN_OBS_MOVE:
-        reason_parts.append(f"only {len(dates)} observation(s); Dance Card classification needs at least "
-                             f"{MIN_OBS_MOVE} observations")
-    else:
+    reason_parts.extend(move_limits(len(dates)))
+    if len(dates) >= MIN_OBS_MOVE:
         codes, when = classify(hh, hv, tuple(dates))
         valid = codes != 0
         total_valid = max(int(valid.sum()), 1)

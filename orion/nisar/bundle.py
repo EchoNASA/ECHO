@@ -45,6 +45,22 @@ def _check_contained_path(root: Path, relative_str: str) -> Path:
     return resolved
 
 
+def _registered_key(root: Path, relative_str: str, files_registry: Dict[str, Any]) -> str:
+    """The `files` registry key for a path referenced elsewhere in the manifest (provenance, summary, events,
+    assets). Every referenced file must be registered with a sha256, otherwise it would bypass checksum
+    verification. Matching is on the normalised POSIX form of the contained path."""
+    _check_contained_path(root, relative_str)
+    norm = Path(relative_str).as_posix()
+    for key in (relative_str, norm):
+        meta = files_registry.get(key)
+        if meta is not None:
+            if not isinstance(meta, dict) or not meta.get("sha256"):
+                raise InvalidBundle(f"Registered file has no sha256 checksum: {relative_str}")
+            return key
+    raise InvalidBundle(f"Referenced file is not registered (with a checksum) in bundle.json 'files': "
+                        f"{relative_str}")
+
+
 class Bundle:
     """Represents an in-memory validated NISAR dataset bundle."""
 
@@ -114,7 +130,12 @@ class Bundle:
 
         dataset_version = compute_dataset_version(manifest)
 
+        files_registry = manifest.get("files", {})
+        if not isinstance(files_registry, dict):
+            raise InvalidBundle("'files' in bundle.json must be an object")
+
         # Load provenance
+        _registered_key(root, manifest["provenance_path"], files_registry)
         provenance_path = _check_contained_path(root, manifest["provenance_path"])
         if not provenance_path.exists():
             raise InvalidBundle(f"Provenance file not found: {provenance_path}")
@@ -123,18 +144,18 @@ class Bundle:
         except Exception as e:
             raise InvalidBundle(f"provenance.json is not valid JSON: {e}")
 
-        # Validate file registry & checksums
-        files_registry = manifest.get("files", {})
-        if verify_checksums:
-            for rel_path, meta in files_registry.items():
-                target_path = _check_contained_path(root, rel_path)
-                if not target_path.exists():
-                    raise InvalidBundle(f"Registered file missing from bundle: {rel_path}")
-                expected_sha = meta.get("sha256")
-                if expected_sha:
-                    actual_sha = compute_file_sha256(target_path)
-                    if actual_sha.lower() != expected_sha.lower():
-                        raise InvalidBundle(f"Checksum mismatch for {rel_path}: expected {expected_sha}, got {actual_sha}")
+        # Validate file registry & checksums: every registered file must exist and carry a sha256.
+        for rel_path, meta in files_registry.items():
+            target_path = _check_contained_path(root, rel_path)
+            if not target_path.exists():
+                raise InvalidBundle(f"Registered file missing from bundle: {rel_path}")
+            expected_sha = meta.get("sha256") if isinstance(meta, dict) else None
+            if not expected_sha:
+                raise InvalidBundle(f"Registered file has no sha256 checksum: {rel_path}")
+            if verify_checksums:
+                actual_sha = compute_file_sha256(target_path)
+                if actual_sha.lower() != expected_sha.lower():
+                    raise InvalidBundle(f"Checksum mismatch for {rel_path}: expected {expected_sha}, got {actual_sha}")
 
         # Validate AOIs and Assets
         raw_aois = manifest.get("aois")
@@ -175,25 +196,33 @@ class Bundle:
             avail["dataset_version"] = dataset_version
             availability_map[name] = avail
 
-            # Summary if present
+            # Summary / events: required (and registered) whenever availability advertises them.
             summary_rel = aoi_item.get("summary_path")
+            if avail.get("summary_available") and not summary_rel:
+                raise InvalidBundle(f"AOI {name} advertises summary_available but has no summary_path")
+            if avail.get("events_available") and not aoi_item.get("events_path"):
+                raise InvalidBundle(f"AOI {name} advertises events_available but has no events_path")
             if summary_rel:
+                _registered_key(root, summary_rel, files_registry)
                 sum_path = _check_contained_path(root, summary_rel)
-                if sum_path.exists():
-                    try:
-                        summaries[name] = json.loads(sum_path.read_text(encoding="utf-8"))
-                    except Exception as e:
-                        raise InvalidBundle(f"Failed to parse summary for {name}: {e}")
+                if not sum_path.exists():
+                    raise InvalidBundle(f"Summary file missing for {name}: {summary_rel}")
+                try:
+                    summaries[name] = json.loads(sum_path.read_text(encoding="utf-8"))
+                except Exception as e:
+                    raise InvalidBundle(f"Failed to parse summary for {name}: {e}")
 
             # Events GeoJSON if present
             events_rel = aoi_item.get("events_path")
             if events_rel:
+                _registered_key(root, events_rel, files_registry)
                 ev_path = _check_contained_path(root, events_rel)
-                if ev_path.exists():
-                    try:
-                        events_geojson[name] = json.loads(ev_path.read_text(encoding="utf-8"))
-                    except Exception as e:
-                        raise InvalidBundle(f"Failed to parse events.geojson for {name}: {e}")
+                if not ev_path.exists():
+                    raise InvalidBundle(f"Events file missing for {name}: {events_rel}")
+                try:
+                    events_geojson[name] = json.loads(ev_path.read_text(encoding="utf-8"))
+                except Exception as e:
+                    raise InvalidBundle(f"Failed to parse events.geojson for {name}: {e}")
 
             # Register assets
             for raw_asset in aoi_item.get("assets", []):
@@ -211,6 +240,7 @@ class Bundle:
                 if not layer or not asset_rel:
                     raise InvalidBundle(f"Asset for AOI {name} missing 'layer' or 'path'")
 
+                _registered_key(root, asset_rel, files_registry)
                 resolved_asset_path = _check_contained_path(root, asset_rel)
                 if not resolved_asset_path.exists():
                     raise InvalidBundle(f"Asset file does not exist: {resolved_asset_path}")

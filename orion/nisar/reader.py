@@ -20,10 +20,11 @@ So: invalid/nodata pixel = isnan(power) OR power <= 0 OR mask == 0 OR mask == 25
 """
 from dataclasses import dataclass, field
 
-import h5py
 import numpy as np
 from pyproj import Transformer
 from rasterio.transform import Affine
+
+from orion.nisar.config import GCOV_MASK_INVALID
 
 
 @dataclass
@@ -43,6 +44,8 @@ def _decode(ds_scalar) -> str:
 def read_gcov(path, bbox) -> "Granule | None":
     """path: local filesystem path to a GCOV .h5. bbox: (lon0, lat0, lon1, lat1) in EPSG:4326.
     Returns None if bbox does not intersect the granule's UTM grid at all."""
+    import h5py  # heavy optional dependency: imported only where needed (AGENTS rule 7)
+
     with h5py.File(path, "r") as f:
         fa = f["science/LSAR/GCOV/grids/frequencyA"]
         ident = f["science/LSAR/identification"]
@@ -70,9 +73,10 @@ def read_gcov(path, bbox) -> "Granule | None":
         hv = fa["HVHV"][r0:r1, c0:c1].astype(np.float32)
         mask = fa["mask"][r0:r1, c0:c1]
 
-        invalid = ~np.isfinite(hh) | (hh <= 0) | (mask == 0) | (mask == 255)
+        bad_mask = np.isin(mask, GCOV_MASK_INVALID)
+        invalid = ~np.isfinite(hh) | (hh <= 0) | bad_mask
         hh = np.where(invalid, np.nan, hh).astype(np.float32)
-        invalid_hv = ~np.isfinite(hv) | (hv <= 0) | (mask == 0) | (mask == 255)
+        invalid_hv = ~np.isfinite(hv) | (hv <= 0) | bad_mask
         hv = np.where(invalid_hv, np.nan, hv).astype(np.float32)
 
         dx = float(xs[1] - xs[0]) if len(xs) > 1 else 20.0
@@ -86,8 +90,7 @@ def read_gcov(path, bbox) -> "Granule | None":
         track_dir = "A" if _decode(ident["orbitPassDirection"]).lower().startswith("a") else "D"
         track = f"{int(ident['trackNumber'][()]):03d}{track_dir}_{int(ident['frameNumber'][()]):03d}"
         acq = _decode(ident["zeroDopplerStartTime"])
-        acq_time = acq[:26].rstrip("0").rstrip(".") + "Z" if "." in acq else acq + "Z"
-        # keep full precision but normalise to end in Z (UTC); tests only check the date/time prefix
+        # whole seconds, normalised to end in Z (UTC)
         acq_time = acq.split(".")[0] + "Z"
 
         return Granule(track=track, epsg=epsg, acq_time=acq_time, transform=transform,

@@ -53,3 +53,10 @@ def test_write_date_speckle_filters(tmp_path):
     with rasterio.open(out_filt) as r:
         filt_std = np.nanstd(r.read(1))
     assert filt_std < raw_std  # despeckling reduces variance
+
+
+def test_write_date_default_speckle_comes_from_config():
+    import inspect
+
+    from orion.nisar.config import SPECKLE_PX
+    assert inspect.signature(write_date).parameters["speckle_px"].default == SPECKLE_PX
