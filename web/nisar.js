@@ -881,6 +881,8 @@ function showRegion(pos, fly = false) {
     h('div', {}, h('div', { class: 'row-gap' }, driverChip(d), h('span', { class: 'mono fine' }, 'PROPOSED DRIVER')),
       h('h2', { class: 'ev-title' }, unc ? 'No single cause fits these numbers' : (e.mechanism || 'No physical mechanism has been established.')),
       h('p', { class: 'ev-sub' }, dir ? `This region got ${dir} in HH between the two passes.${unc ? ' The radar change is measured; its cause is uncertain.' : ''}` : 'Direction of change not recorded.')),
+    h('div', { id: 'ev-story', class: 'ev-story' }, h('div', { class: 'ev-story-h' }, 'How it unfolded'),
+      h('p', { class: 'status-line' }, 'Reading this region across every analysed pass…')),
     h('div', { class: 'facts' },
       fact('Between passes', `${fmtShort(p.date_a)} → ${fmtShort(p.date_b)}`, days != null ? h('div', { class: 's' }, `${days}-DAY WINDOW`) : null),
       fact('Area', `${fmt(p.area_km2)} km²`, h('div', { style: 'margin-top:4px' }, h('span', { class: 'badge b-est', style: 'height:17px;font-size:9px' }, 'Estimate'))),
@@ -895,8 +897,6 @@ function showRegion(pos, fly = false) {
         : h('p', { class: 'status-line' }, 'No measured evidence favours a single cause.')),
     h('div', { class: 'cant' }, h('div', { class: 'cant-h' }, svgIcon(ICON.warn, { stroke: '#D08770' }), 'What radar can’t tell us'),
       h('ul', {}, (cant.length ? cant : ['The cause of a brightness change cannot be confirmed from radar brightness alone.']).map(c => h('li', {}, c)))),
-    h('div', { id: 'ev-story', class: 'ev-story' }, h('div', { class: 'ev-story-h' }, 'How it unfolded'),
-      h('p', { class: 'status-line' }, 'Reading this region across every analysed pass…')),
     h('div', { class: 'ev-actions' },
       h('button', { type: 'button', class: 'btn btn-p', disabled: !(state.dates.includes(p.date_a) && state.dates.includes(p.date_b)),
         onclick: () => toggleCompare(true, { left: p.date_a, right: p.date_b, layer: 'hh' }) }, svgIcon('M3 4h18v16H3z M12 2v20', { size: 15 }), 'Compare dates'),
@@ -932,7 +932,7 @@ function storyChart(s) {
   const t = dates.map(dayNum), t0 = t[0], t1 = t.at(-1);
   const x = d => L + (dayNum(d) - t0) / Math.max(1, t1 - t0) * (R - L);
   const vals = [...(s.hh || []), ...(s.hv || [])].filter(isNum);
-  const lo = Math.floor(Math.min(...vals) / 5) * 5, hi = Math.ceil(Math.max(...vals) / 5) * 5 || lo + 5;
+  const lo = Math.floor(Math.min(...vals) / 5) * 5, hi = Math.max(lo + 5, Math.ceil(Math.max(...vals) / 5) * 5);
   const y = v => B - (v - lo) / Math.max(1, hi - lo) * (B - T);
   const txt = { 'font-family': 'JetBrains Mono, ui-monospace, monospace', 'font-size': 9, fill: '#D8DEE9', 'fill-opacity': .75 };
   if (s.onset && validDate(s.onset.date_a) && validDate(s.onset.date_b)) svg.append(el('rect', { x: x(s.onset.date_a), y: T, width: Math.max(2, x(s.onset.date_b) - x(s.onset.date_a)), height: B - T, fill: '#EBCB8B', 'fill-opacity': .12 }));

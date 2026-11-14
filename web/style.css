@@ -512,8 +512,8 @@ button.tile:hover { border-color: rgba(136,192,208,.5); }
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
   .playing .map-stage::after { display: none; }
 }
-.ev-story { display: flex; flex-direction: column; gap: 8px; }
-.ev-story-h { font-size: 13px; font-weight: 500; }
+.ev-story { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 12px; background: rgba(136,192,208,.06); border: 1px solid rgba(136,192,208,.35); }
+.ev-story-h { font-size: 14px; font-weight: 600; }
 .ev-story .claim { grid-template-columns: 1fr; gap: 4px; padding: 10px 12px; font-size: 12.5px; }
 .ev-story-chart { width: 100%; height: auto; display: block; }
 .ev-verdict { font-size: 12.5px; font-weight: 500; }
