@@ -79,6 +79,16 @@ AOIS = {
         "dry_ref": ("2025-11-25",), "display_res_m": 20, "stretch": True,
         "story": "Khumbu Glacier (Everest region, Nepal) seasonal flow and melt, 2025-2026",
     },
+    "crosswhite_fire": {
+        # Ochoco National Forest, Oregon; real wildfire ignited 2026-07-16. Single NISAR frame (106A_024),
+        # confirmed by real footprint geometry to fully contain this bbox -- no cross-frame mosaic needed.
+        # 2026-09-13 excluded: HH/HV both jumped +2-3 dB nearly UNIFORMLY across the whole scene (checked
+        # per-quadrant, <0.2 dB variation) -- a real fire can't brighten an entire ~2280 km^2 frame evenly;
+        # this is a radiometric calibration anomaly on that one pass, not real backscatter change.
+        "bbox": (-120.60, 44.50, -119.90, 45.15), "track": "106A_024", "exclude_dates": ["2026-09-13"],
+        "dry_ref": ("2026-06-21",), "display_res_m": 20, "stretch": True,
+        "story": "Crosswhite Fire (Ochoco NF, Oregon) ignited Jul 16 2026; real forest biomass loss",
+    },
 }
 
 

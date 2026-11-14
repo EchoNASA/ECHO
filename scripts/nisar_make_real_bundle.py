@@ -30,6 +30,9 @@ ANALYSIS_DATES = {
     # all 4 share one grid/config per AOI so all 4 are a valid analysis cohort.
     "haylibubbi_volcano": ["2025-11-10", "2025-11-22", "2025-12-04", "2026-10-24"],
     "khumbu_glacier": ["2025-11-25", "2026-07-11", "2026-09-21", "2026-11-08"],
+    # 2026-09-13 deliberately omitted: see LIMITATIONS below (radiometric anomaly, same exclude_dates as config.py).
+    "crosswhite_fire": ["2026-06-21", "2026-07-03", "2026-07-15", "2026-07-27", "2026-08-20",
+                        "2026-09-01", "2026-09-25", "2026-10-07", "2026-10-19"],
 }
 LIMITATIONS = {
     "nepal_gandak": [
@@ -54,6 +57,13 @@ LIMITATIONS = {
     "khumbu_glacier": [
         "Only 4 of 16 available dates on track 048D_074 were fetched; too sparse (<6 obs) for Dance Card "
         "time-series classification.",
+        "No WorldCover land-cover layer fetched for this AOI yet, so change events have no driver "
+        "explanation (mechanism/confidence/because fields are absent).",
+    ],
+    "crosswhite_fire": [
+        "2026-09-13 was excluded: HH/HV both jumped +2-3 dB nearly uniformly across the whole ~2280 km^2 "
+        "scene (checked per-quadrant, <0.2 dB variation) -- a real fire can't brighten an entire frame "
+        "evenly, so this is a radiometric calibration anomaly on that one pass, not real backscatter change.",
         "No WorldCover land-cover layer fetched for this AOI yet, so change events have no driver "
         "explanation (mechanism/confidence/because fields are absent).",
     ],
@@ -168,7 +178,7 @@ def make_real_bundle(output_root, data_root_override=None):
     root = (Path(data_root_override) if data_root_override else data_root()).resolve()
 
     aois = []
-    for aoi_name in ("nepal_gandak", "nepal_rasuwa", "haylibubbi_volcano", "khumbu_glacier"):
+    for aoi_name in ("nepal_gandak", "nepal_rasuwa", "haylibubbi_volcano", "khumbu_glacier", "crosswhite_fire"):
         if not (root / aoi_name / "stack").exists():
             continue
         entry, _ = build_aoi_entry(aoi_name, root, bundle_root)
