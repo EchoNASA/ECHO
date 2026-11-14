@@ -215,7 +215,15 @@ function renderLegend() {
 }
 function setLayer(key) {
   if (!layerAvailable(key)) return;
-  state.layer = key; renderLayerLists(); renderLegend(); refreshMaps(); renderHud();
+  state.layer = key;
+  // Change outlines draw the whole-period aggregate event overlay, colored by driver - and the "flooding"
+  // driver's color is literally the same blue as the water-mask layer itself. Leaving outlines on by
+  // default while looking at a per-date layer (hh/hv/water/fv) visually merges the two and buries the real
+  // per-date change (verified: with outlines on, two dates 56% apart in water area looked identical; with
+  // outlines off, the real difference in the river channel became clearly visible). Outlines ARE the point
+  // when looking at change/moves (they're already the aggregate), so default them on only there.
+  state.outlines = PERIOD_LAYERS.includes(key);
+  toggleEvents(); renderLayerLists(); renderLegend(); refreshMaps(); renderHud();
   if (state.comparing) renderCompare();
 }
 
@@ -319,6 +327,7 @@ function updateTimelineMarks() {
 }
 function selectDate(date) {
   if (!state.dates.includes(date)) return;
+  hideToast(); // a stale "no data on <old date>" toast must not linger describing a date the user already left
   state.date = date;
   updateTimelineMarks(); renderHud(); renderLayerLists(); refreshMaps(); updateWaterMarker(); renderMobilePeak();
   if (state.series) renderChart($('series-chart'), state.series, { highlightDate: date, gaps: allGaps() });
