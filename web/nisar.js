@@ -25,6 +25,23 @@ const DRIVERS = {
   'flooding': '#5E81AC', 'water receding': '#8FBCBB', 'flooded vegetation': '#81A1C1', 'biomass loss': '#BF616A',
   'crop growth': '#A3BE8C', 'harvest': '#EBCB8B', 'surface disturbance': '#D08770', 'uncertain': '#D8DEE9',
 };
+// Independent optical cross-check: 5 real points inside nepal_gandak where someone compared our NISAR-derived
+// darkening (Sep 16 -> Sep 28) against Sentinel-2 optical water extent for the same window. Not computed by
+// this app -- a manual, external verification, kept here only to surface it as evidence, not as live data.
+const SITES = {
+  nepal_gandak: [
+    { rank: 1, place: 'Below Valmikinagar barrage (Madanpur/Sidhaw)', lon: 83.969, lat: 27.233, date: '2026-09-28',
+      nisar: '18 km² strongly darker on 28 Sep (−53%)', s2: 'Sentinel-2 water 8.6 → 18.7 km² (68% cloud-free, best optical proof)' },
+    { rank: 2, place: 'Gandak west of Piprasi', lon: 83.987, lat: 27.143, date: '2026-09-28',
+      nisar: '37 km² darker (53% of box)', s2: 'Sentinel-2 water 1.7 → 5.0 km²' },
+    { rank: 3, place: 'Gandak near Jogapatti', lon: 84.250, lat: 26.90, date: '2026-09-28',
+      nisar: '44 km² darker (61% of box, strongest radar signal)', s2: 'Sentinel-2 water → 5.6 km² (cloudy)' },
+    { rank: 4, place: 'Gandak near Madhubani (Bagaha)', lon: 84.133, lat: 27.008, date: '2026-09-28',
+      nisar: '30 km² darker', s2: 'Sentinel-2 water 2.6 → 6.0 km² (only 16% cloud-free: weak)' },
+    { rank: 5, place: 'East-bank fields south of Bagaha', lon: 84.176, lat: 27.008, date: '2026-09-28',
+      nisar: '36 km² darker', s2: 'Sentinel-2 water 0.9 → 4.7 km² (hazy: uncertain)' },
+  ],
+};
 const MOVE_INFO = {
   steady: { hint: 'no real change', icon: 'M2 6 H20' },
   pulse: { hint: 'up, then back', icon: 'M2 9 H7 L11 2 L15 9 H20' },
@@ -1071,6 +1088,16 @@ async function goDance(name, date) {
   setLayer('hh'); setOutlines(true);
   if (date) selectDate(date);
 }
+/** Jump to a named evidence point (see SITES): same as "Explore in Dance" but also centers the map on the
+  * point and opens its real per-pixel time series, so the external optical cross-check can be checked here. */
+async function goSite(name, site) {
+  showTab('dance');
+  if (state.aoi?.name !== name) await selectArea(name);
+  setLayer('hh'); setOutlines(false);
+  if (site.date) selectDate(site.date);
+  if (state.ready) state.map.easeTo({ center: [site.lon, site.lat], zoom: Math.max(state.map.getZoom(), 12), duration: ms(500) });
+  loadSpot(site.lon, site.lat);
+}
 function renderStory() {
   const withData = state.aois.filter(a => (a.dates || []).some(validDate));
   const later = state.aois.filter(a => !(a.dates || []).some(validDate));
@@ -1131,6 +1158,11 @@ function renderStory() {
               h('span', { class: 'mono fine', style: 'font-size:12px' }, `ON ${fmtDate(peak.date)}${peak.ratio ? ` · ${peak.ratio.toFixed(1)}× ${fmtShort(peak.first)}` : ''}`)))
             : !summary ? h('div', { class: 'ch-pending' }, h('div', {}, h('strong', {}, 'Findings are still processing'), h('p', {}, 'We show no numbers until they are ready. You can already scrub the raw radar images.'))) : null,
           h('div', { class: 'claims' }, claims),
+          SITES[aoi.name] ? h('div', { class: 'sites' },
+            h('div', { class: 'eyebrow', style: 'margin-top:4px' }, 'Cross-checked against Sentinel-2 optical imagery'),
+            SITES[aoi.name].map(site => h('button', { type: 'button', class: 'site', onclick: () => goSite(aoi.name, site) },
+              h('span', { class: 'k' }, `${site.rank} · ${site.place}`),
+              h('span', { class: 'd' }, site.nisar), h('span', { class: 'd s2' }, site.s2)))) : null,
           h('div', { class: 'ch-cta' }, h('button', { type: 'button', class: 'btn btn-p lg', onclick: () => goDance(aoi.name, openDate) }, 'Explore in Dance'),
             h('span', { class: 'mono fine', style: 'font-size:11px' }, `OPENS AT ${fmtShort(openDate)} · HH · OUTLINES ON`)))));
   }));
