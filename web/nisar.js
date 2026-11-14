@@ -414,7 +414,34 @@ async function preloadDates() {
 }
 
 /* ---------------- maps ---------------- */
-function baseStyle() { return { version: 8, sources: {}, layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#242933' } }] }; }
+// Deliberately no external basemap (no network dependency, no API key, fully self-contained) - but a flat
+// void outside the data looked broken when zoomed out, so a small locally-vendored world outline (Natural
+// Earth 110m, simplified+rounded to ~140KB, same-origin fetch, no third-party tile service) gives geographic
+// context, muted so the selected AOI's own bbox (drawn separately, bright) stands out against it.
+function baseStyle() {
+  return {
+    version: 8,
+    sources: {
+      'world-outline': { type: 'geojson', data: 'vendor/world-outline.geojson' },
+      'aoi-bbox': { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
+    },
+    layers: [
+      { id: 'background', type: 'background', paint: { 'background-color': '#242933' } },
+      { id: 'world-fill', type: 'fill', source: 'world-outline', paint: { 'fill-color': '#2E3440' } },
+      { id: 'world-line', type: 'line', source: 'world-outline', paint: { 'line-color': '#3B4252', 'line-width': 0.6 } },
+      { id: 'aoi-bbox-fill', type: 'fill', source: 'aoi-bbox', paint: { 'fill-color': '#88C0D0', 'fill-opacity': 0.06 } },
+      { id: 'aoi-bbox-line', type: 'line', source: 'aoi-bbox', paint: { 'line-color': '#88C0D0', 'line-width': 1.6, 'line-dasharray': [2, 1.5] } },
+    ],
+  };
+}
+function updateAoiBboxLayer(map) {
+  const bbox = state.aoi?.bbox;
+  const valid = Array.isArray(bbox) && bbox.length === 4 && bbox.every(Number.isFinite);
+  const features = valid ? [{ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[
+    [bbox[0], bbox[1]], [bbox[2], bbox[1]], [bbox[2], bbox[3]], [bbox[0], bbox[3]], [bbox[0], bbox[1]],
+  ]] } }] : [];
+  map.getSource('aoi-bbox')?.setData({ type: 'FeatureCollection', features });
+}
 async function initMaps() {
   if (!window.maplibregl) throw new Error('The vendored map library did not load.');
   if (typeof maplibregl.supported === 'function' && !maplibregl.supported()) throw new Error('WebGL is unavailable. Enable hardware acceleration to view the radar map.');
@@ -445,13 +472,14 @@ async function initMaps() {
     loadSpot(event.lngLat.lng, event.lngLat.lat, feature);
   });
   await Promise.all([state.map, state.compareMap].map(map => new Promise(resolve => map.once('load', resolve))));
-  state.ready = true; updateScale(); refreshMaps(); eventLayers(); fitArea();
+  state.ready = true; updateScale(); refreshMaps(); eventLayers(); updateAoiBboxLayer(state.map); fitArea();
 }
 function fitPadding() {
   return matchMedia('(max-width: 760px)').matches ? { top: 70, bottom: 200, left: 20, right: 70 } : { top: 40, bottom: 170, left: (body.classList.contains('panels-collapsed') ? 84 : 352), right: 392 };
 }
 function fitArea() {
   const bbox = state.aoi?.bbox;
+  if (state.ready) updateAoiBboxLayer(state.map);
   if (state.ready && Array.isArray(bbox) && bbox.length === 4 && bbox.every(Number.isFinite)) {
     const padding = fitPadding();
     state.map.fitBounds([[bbox[0], bbox[1]], [bbox[2], bbox[3]]], { padding, duration: ms(650) });
