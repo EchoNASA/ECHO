@@ -137,6 +137,14 @@ export function renderWaterChart(svgEl, entries, opts = {}) {
     runs.at(-1).push([x(t[i]), y(v)]);
   });
   for (const run of runs.filter(r => r.length)) {
+    if (run.length === 1) {
+      // A run isolated between gaps (e.g. the single pass right before a mission outage) has no line to
+      // draw - "M x,y" alone with no L command is a zero-length path and renders nothing at all, making a
+      // real data point silently disappear next to the "NO DATA" band instead of showing it occurred.
+      const [px, py] = run[0];
+      svgEl.append(make('circle', { cx: px, cy: py, r: 2.6, fill: '#88C0D0' }));
+      continue;
+    }
     const line = 'M' + run.map(([px, py]) => `${px.toFixed(1)},${py.toFixed(1)}`).join(' L');
     svgEl.append(make('path', { d: `${line} L${run.at(-1)[0].toFixed(1)},${bottom} L${run[0][0].toFixed(1)},${bottom} Z`, fill: '#5E81AC', 'fill-opacity': .22 }));
     svgEl.append(make('path', { d: line, fill: 'none', stroke: '#88C0D0', 'stroke-width': 1.8, 'stroke-linejoin': 'round' }));
