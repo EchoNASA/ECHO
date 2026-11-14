@@ -356,3 +356,11 @@ test('decluttered panels: folds persist, outline click opens evidence only', () 
   assert.ok(dash.indexOf("peakWater(s)") < dash.indexOf('synthesisCard()'), 'headline comes before the synthesis');
   assert.match(dash, /fold\('narrative', 'Full written summary'/);
 });
+
+test('selected check point label does not reuse the global .sel dropdown class', () => {
+  const src = fs.readFileSync(path.join(root, 'nisar.js'), 'utf8');
+  const css = fs.readFileSync(path.join(root, 'style.css'), 'utf8');
+  assert.doesNotMatch(src, /classList\.toggle\('sel'/);
+  assert.match(css, /\.cp-label\.cp-sel \{/);
+  assert.match(src, /\$\('cp-list'\)\.querySelector\('\[aria-pressed="true"\]'\)\?\.after\(\$\('cp-card'\)\)/);
+});

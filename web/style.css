@@ -569,7 +569,7 @@ button.tile:hover { border-color: rgba(136,192,208,.5); }
 .cp-verdict { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; }
 .cp-verdict:empty { display: none; }
 .cp-label { padding: 1px 7px; border: 1.5px dashed var(--n15); border-radius: 6px; background: rgba(46,52,64,.92); color: var(--n6); font-size: 11px; font-weight: 700; line-height: 1.5; }
-.cp-label.sel { background: var(--n15); color: var(--n0); border-style: solid; }
+.cp-label.cp-sel { background: var(--n15); color: var(--n0); border-style: solid; }
 
 @media (max-width: 760px) {
   .mobile-only { display: inline-flex !important; }

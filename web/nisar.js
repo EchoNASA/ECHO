@@ -1193,7 +1193,7 @@ function applyCheckpointVisibility() {
 function highlightCheckpoint() {
   const id = state.cpSelected || '';
   if (state.ready) for (const layer of ['cp-sel-line', 'cp-sel-pin']) if (state.map.getLayer(layer)) state.map.setFilter(layer, ['==', ['get', 'id'], id]);
-  state.checkpoints.forEach((c, i) => state.cpMarkers[i]?.getElement().classList.toggle('sel', c.id === state.cpSelected));
+  state.checkpoints.forEach((c, i) => state.cpMarkers[i]?.getElement().classList.toggle('cp-sel', c.id === state.cpSelected));
 }
 function setCheckpointsOn(on) { state.cpOn = on; applyCheckpointVisibility(); }
 $('cp-switch').addEventListener('click', () => setCheckpointsOn(!state.cpOn));
@@ -1208,21 +1208,23 @@ function selectCheckpoint(id) {
   highlightCheckpoint(); renderCheckpoints(); renderVerdict();
   const bounds = c && bboxBounds(c.bbox);
   if (bounds && state.ready) state.map.fitBounds(bounds, { padding: fitPadding(), duration: ms(700), maxZoom: 14 });
-  if (c) $('cp-list').querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' });
+  if (c) ($('cp-card').hidden ? $('cp-list').querySelector('[aria-pressed="true"]') : $('cp-card'))?.scrollIntoView({ block: 'nearest', behavior: reducedMotion.matches ? 'auto' : 'smooth' });
 }
 function renderCheckpoints() {
   const list = state.checkpoints;
   $('cp-section').hidden = !list.length;
   if (!list.length) { $('cp-list').replaceChildren(); $('cp-card').replaceChildren(); $('cp-card').hidden = true; return; }
   $('cp-switch').setAttribute('aria-pressed', String(state.cpOn));
+  $('cp-section').append($('cp-card')); // park the card outside the list before the list is rebuilt
   $('cp-list').replaceChildren(...list.map(c => {
     const line = checkpointRealCheckLine(c) || checkpointEvidenceLine(c);
-    return h('button', { type: 'button', class: 'cp-item', 'aria-pressed': String(c.id === state.cpSelected), onclick: () => selectCheckpoint(c.id) },
+    return h('button', { type: 'button', class: 'cp-item', title: line || null, 'aria-pressed': String(c.id === state.cpSelected), onclick: () => selectCheckpoint(c.id === state.cpSelected ? null : c.id) },
       h('span', { class: 'cp-rank mono' }, String(c.rank)),
-      h('span', { class: 'cp-main' }, h('span', { class: 'cp-name' }, c.name, c.country ? h('span', { class: 'dim' }, ` · ${c.country}`) : null), line ? h('span', { class: 'cp-ev' }, line) : null),
+      h('span', { class: 'cp-main' }, h('span', { class: 'cp-name' }, c.name), c.country ? h('span', { class: 'cp-ev' }, c.country) : null),
       (b => h('span', { class: `badge ${b.cls}` }, b.text))(checkpointBadge(c.status)));
   }));
   renderCpCard();
+  $('cp-list').querySelector('[aria-pressed="true"]')?.after($('cp-card')); // open the card right under its row
 }
 /** Water layer, side by side on the two water dates (or just the later date when a side-by-side is not possible). */
 function cpShowWater(c) {
