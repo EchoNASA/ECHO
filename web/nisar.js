@@ -19,6 +19,7 @@ const DERIVED = new Set(['water', 'fv', 'change', 'moves']);
 const AGGREGATE = new Set(['change', 'moves']);
 const CODES = { hh: 'HH', hv: 'HV', water: 'WATER MASK', fv: 'FLOODED VEG', change: 'CHANGE Δ', moves: 'YEARLY MOVE' };
 // Proposed-driver colours (Nord Aurora/Frost). Uncertain is drawn dashed with no fill, never a confident colour.
+const SIGNIFICANT_AREA_KM2 = 0.5; // map shows only regions at/above this size by default; see eventLayers()
 const DRIVERS = {
   'flooding': '#5E81AC', 'water receding': '#8FBCBB', 'flooded vegetation': '#81A1C1', 'biomass loss': '#BF616A',
   'crop growth': '#A3BE8C', 'harvest': '#EBCB8B', 'surface disturbance': '#D08770', 'uncertain': '#D8DEE9',
@@ -562,9 +563,16 @@ function eventLayers() {
     const named = Object.keys(DRIVERS).filter(k => k !== 'uncertain');
     const match = ['match', driver, ...named.flatMap(k => [k, DRIVERS[k]]), DRIVERS.uncertain];
     const known = ['in', driver, ['literal', named]];
-    map.addLayer({ id: 'events-fill', type: 'fill', source: 'events', filter: known, paint: { 'fill-color': match, 'fill-opacity': 0.14 } });
-    map.addLayer({ id: 'events-line', type: 'line', source: 'events', filter: known, paint: { 'line-color': match, 'line-width': 2 } });
-    map.addLayer({ id: 'events-uncertain', type: 'line', source: 'events', filter: ['!', known], paint: { 'line-color': DRIVERS.uncertain, 'line-width': 1.6, 'line-dasharray': [2.5, 2] } });
+    // Real SAR speckle produces thousands of tiny detections at/near MIN_EVENT_PX (90% of Gandak's 22,400
+    // events are under 0.1 km^2) - drawing a fill for every one of them visually saturates the whole AOI in
+    // overlapping color, burying the actual per-date layer underneath and making any two dates look the
+    // same regardless of real change. SIGNIFICANT filters the default map display to the real signal (still
+    // ~2% of events, a few hundred); nothing is discarded from the data - full counts stay in the Findings
+    // panel and regions list, this only changes what's drawn on the map by default.
+    const significant = ['>=', ['coalesce', ['get', 'area_km2'], 0], SIGNIFICANT_AREA_KM2];
+    map.addLayer({ id: 'events-fill', type: 'fill', source: 'events', filter: ['all', known, significant], paint: { 'fill-color': match, 'fill-opacity': 0.14 } });
+    map.addLayer({ id: 'events-line', type: 'line', source: 'events', filter: ['all', known, significant], paint: { 'line-color': match, 'line-width': 2 } });
+    map.addLayer({ id: 'events-uncertain', type: 'line', source: 'events', filter: ['all', ['!', known], significant], paint: { 'line-color': DRIVERS.uncertain, 'line-width': 1.6, 'line-dasharray': [2.5, 2] } });
     map.addLayer({ id: 'events-selected', type: 'line', source: 'events', filter: ['==', ['get', '_idx'], -1], paint: { 'line-color': '#88C0D0', 'line-width': 3 } });
   }
   toggleEvents(); highlightRegion();
@@ -591,7 +599,10 @@ function toggleEvents() {
     const el = $(id); el.setAttribute('aria-pressed', String(state.outlines && !none)); el.disabled = none;
     if (none) el.title = why; else el.removeAttribute('title');
   }
-  $('outlines-note').textContent = none ? why : '';
+  const shown = state.regions.filter(r => (r.feature.properties?.area_km2 || 0) >= SIGNIFICANT_AREA_KM2).length;
+  $('outlines-note').textContent = none ? why
+    : shown < state.regions.length ? `Showing ${shown} of ${state.regions.length} — ≥${SIGNIFICANT_AREA_KM2} km² only; most are speckle-sized`
+    : '';
   updateRegionLabels();
 }
 function setOutlines(on) { state.outlines = on; toggleEvents(); }
