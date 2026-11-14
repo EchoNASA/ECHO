@@ -427,8 +427,12 @@ function baseStyle() {
     },
     layers: [
       { id: 'background', type: 'background', paint: { 'background-color': '#242933' } },
-      { id: 'world-fill', type: 'fill', source: 'world-outline', paint: { 'fill-color': '#2E3440' } },
-      { id: 'world-line', type: 'line', source: 'world-outline', paint: { 'line-color': '#3B4252', 'line-width': 0.6 } },
+      // Previously #2E3440 fill on a #242933 background: only ~10 RGB units apart, confirmed by pixel-
+      // sampling to render correctly but be imperceptible at a glance - bumped to an actually visible
+      // contrast while staying muted (clearly not data, unlike the bright accent colors the radar/events
+      // layers use).
+      { id: 'world-fill', type: 'fill', source: 'world-outline', paint: { 'fill-color': '#3B4252' } },
+      { id: 'world-line', type: 'line', source: 'world-outline', paint: { 'line-color': '#4C566A', 'line-width': 0.9 } },
       { id: 'aoi-bbox-fill', type: 'fill', source: 'aoi-bbox', paint: { 'fill-color': '#88C0D0', 'fill-opacity': 0.06 } },
       { id: 'aoi-bbox-line', type: 'line', source: 'aoi-bbox', paint: { 'line-color': '#88C0D0', 'line-width': 1.6, 'line-dasharray': [2, 1.5] } },
     ],
