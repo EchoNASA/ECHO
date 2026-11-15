@@ -20,11 +20,55 @@ set explicitly. It never falls back to a local or demo bundle on its own.
 """
 
 import os
+import threading
+import time
 from pathlib import Path
 
 from orion.nisar.api import create_app
 from orion.nisar.bundle import Bundle
 from orion.nisar.providers import DemoProvider, RealProvider
+
+
+class _DeferredProvider:
+    """Publish a provider only after its bundle has been fully verified."""
+
+    def __init__(self):
+        self._provider = None
+        self._lock = threading.Lock()
+        self._state = "loading"
+        self._error = None
+        self._worker_started = False
+
+    def install(self, provider):
+        with self._lock:
+            self._provider = provider
+            self._state = "ready"
+            self._error = None
+
+    def fail(self, error):
+        with self._lock:
+            self._state = "loading"
+            self._error = error
+
+    def status(self):
+        with self._lock:
+            return self._state, self._error
+
+    def dataset(self):
+        with self._lock:
+            provider = self._provider
+        if provider is None:
+            raise RuntimeError("dataset is not ready")
+        return provider.dataset()
+
+    def __getattr__(self, name):
+        with self._lock:
+            provider = self._provider
+        if provider is None:
+            if name in {"bundle", "root"}:
+                return None
+            raise RuntimeError("dataset is not ready")
+        return getattr(provider, name)
 
 
 def create_serving_app():
@@ -44,6 +88,7 @@ def create_serving_app():
 
     bundle_root = Path(bundle_root_str).resolve()
 
+    deferred = _DeferredProvider()
     if data_mode == "real" and os.environ.get("ECHO_REAL_SOURCE", "").lower() == "local":
         # Explicit opt-in (never a fallback): serve a local real bundle, checksums verified, e.g. for development
         # or a single-machine deployment with the data on disk (Dockerfile.real).
@@ -54,7 +99,7 @@ def create_serving_app():
         if expected_version and bundle.metadata.dataset_version != expected_version:
             raise RuntimeError(f"Dataset version mismatch: expected {expected_version}, "
                                f"got {bundle.metadata.dataset_version}")
-        provider = RealProvider(bundle)
+        deferred.install(RealProvider(bundle))
     elif data_mode == "real":
         # Production real-data mode must use the configured private R2 store.
         if not os.environ.get("R2_ENDPOINT_URL"):
@@ -80,26 +125,18 @@ def create_serving_app():
                 + ", ".join(missing)
             )
 
-        from orion.nisar.r2_bundle import download_real_bundle
 
-        bundle = download_real_bundle(bundle_root)
+        def load_real_provider():
+            from orion.nisar.r2_bundle import download_real_bundle
 
-        # Optionally pin the exact expected manifest version.
-        expected_version = os.environ.get(
-            "ECHO_EXPECTED_DATASET_VERSION"
-        )
-
-        if (
-            expected_version
-            and bundle.metadata.dataset_version != expected_version
-        ):
-            raise RuntimeError(
-                "Dataset version mismatch: "
-                f"expected {expected_version}, "
-                f"got {bundle.metadata.dataset_version}"
-            )
-
-        provider = RealProvider(bundle)
+            bundle = download_real_bundle(bundle_root)
+            expected_version = os.environ.get("ECHO_EXPECTED_DATASET_VERSION")
+            if expected_version and bundle.metadata.dataset_version != expected_version:
+                raise RuntimeError(
+                    "Dataset version mismatch: "
+                    f"expected {expected_version}, got {bundle.metadata.dataset_version}"
+                )
+            return RealProvider(bundle)
 
     else:
         # Demo mode loads only the explicitly configured local bundle.
@@ -111,15 +148,43 @@ def create_serving_app():
             )
 
         bundle = Bundle.load(bundle_root)
-        provider = DemoProvider(bundle)
+        deferred.install(DemoProvider(bundle))
 
     # Mount the frontend if the configured directory exists.
     web_dir = Path(web_dir_str).resolve()
 
-    return create_app(
+    app = create_app(
         web_dir=web_dir if web_dir.is_dir() else None,
-        provider=provider,
+        provider=deferred,
     )
+
+    if data_mode == "real" and os.environ.get("ECHO_REAL_SOURCE", "").lower() != "local":
+        def run_loader():
+            delay = 1
+            while True:
+                try:
+                    deferred.install(load_real_provider())
+                    return
+                except Exception as exc:
+                    deferred.fail(exc)
+                    # Retry transient R2/network failures with capped backoff.
+                    time.sleep(delay)
+                    delay = min(delay * 2, 60)
+
+        @app.on_event("startup")
+        def start_dataset_loader():
+            with deferred._lock:
+                if deferred._worker_started:
+                    return
+                deferred._worker_started = True
+            threading.Thread(
+                target=run_loader,
+                name="echo-r2-bundle-loader",
+                daemon=True,
+            ).start()
+
+    app.state.dataset_status = deferred.status
+    return app
 
 
 # ASGI application instance for uvicorn (e.g. uvicorn orion.nisar.serve:app).

@@ -34,6 +34,23 @@
 - B4/B5: deploy contract tests and GitHub Actions test → generate/validate → build → `--network none` smoke pipeline;
   artifact records commit, manifest hash and image digest.
 
+## Azure real-data startup recovery — 2026-11-15
+
+- Root cause: `orion/nisar/serve.py` constructed the module-level ASGI app synchronously, and real mode called
+  `download_real_bundle()` during import. Uvicorn therefore could not bind port 7860 until the full 3.19 GB R2
+  bundle had downloaded, checksum-verified, and installed. Azure reported `ActivationFailed` because no process was
+  listening during that interval; the 1.3 GB/494-file point was progress before replica termination, not evidence that
+  Uvicorn had started.
+- Recovery: real R2 loading now runs in one daemon worker after ASGI startup, retries failed attempts with capped
+  backoff, and exposes the provider only after `download_real_bundle()` completes verification. `/healthz` stays
+  independent; `/readyz` remains 503 until the provider is installed. Local real and demo startup remain eager.
+- Local production image built, not published: `echo-nisar-app:20261115-r2-bootstrap`,
+  image digest `sha256:e437e58304c70812aab744c4c13110a50520f60116229602421c5b51e22578d4` (871,186,051 bytes).
+  An offline smoke confirmed `/healthz` 200 and `/readyz` 503 when R2 was unreachable. No Azure resource, secret,
+  R2 object, or GHCR tag was changed.
+- AI usage — 2026-11-15 — Codex — deferred R2 initialization, readiness/retry regression test, and production image
+  smoke; reviewed by Codex, pending human review.
+
 ## Verification
 
 - `UV_CACHE_DIR=/tmp/echo-uv-cache uv run pytest tests/nisar/test_demo.py tests/nisar/test_deploy.py -q` — 5 passed.
