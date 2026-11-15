@@ -19,6 +19,7 @@ Real mode requires private R2 configuration unless ECHO_REAL_SOURCE=local is
 set explicitly. It never falls back to a local or demo bundle on its own.
 """
 
+import logging
 import os
 import threading
 import time
@@ -27,6 +28,8 @@ from pathlib import Path
 from orion.nisar.api import create_app
 from orion.nisar.bundle import Bundle
 from orion.nisar.providers import DemoProvider, RealProvider
+
+log = logging.getLogger(__name__)
 
 
 class _DeferredProvider:
@@ -167,6 +170,9 @@ def create_serving_app():
                     return
                 except Exception as exc:
                     deferred.fail(exc)
+                    log.exception(
+                        "R2 bundle load failed; keeping verified staging files and retrying"
+                    )
                     # Retry transient R2/network failures with capped backoff.
                     time.sleep(delay)
                     delay = min(delay * 2, 60)

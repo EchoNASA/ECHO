@@ -26,6 +26,23 @@ def test_serve_app_demo_launch(sample_demo_bundle, monkeypatch):
     assert r_ready.json()["mode"] == "demo"
 
 
+def test_demo_serving_keeps_local_bundle_ready_without_azure_mount(
+    sample_demo_bundle, monkeypatch
+):
+    monkeypatch.setenv("ECHO_BUNDLE_ROOT", str(sample_demo_bundle))
+    monkeypatch.setenv("ECHO_DATA_MODE", "demo")
+    monkeypatch.delenv("ECHO_REAL_SOURCE", raising=False)
+
+    app = create_serving_app()
+    ready = next(
+        route.endpoint for route in app.routes
+        if getattr(route, "path", None) == "/readyz"
+    )
+
+    assert app.state.dataset_status()[0] == "ready"
+    assert ready()["mode"] == "demo"
+
+
 def test_serve_app_mode_mismatch_fails(sample_demo_bundle, monkeypatch):
     monkeypatch.setenv("ECHO_BUNDLE_ROOT", str(sample_demo_bundle))
     monkeypatch.setenv("ECHO_DATA_MODE", "real")

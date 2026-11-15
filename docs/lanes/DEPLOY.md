@@ -71,6 +71,55 @@
 - 2026-11-14 — Codex — generator, bundle tests, deployment tests, container, CI, and deployment notes — reviewed by
   Person B pending human review.
 
+## Azure Files R2 resume — 2026-11-15
+
+- Production `ECHO_BUNDLE_ROOT` is `/mnt/echo-persist/echo-real-v1`; `Dockerfile.nisar.prod` creates that mount point
+  for local runs and gives it to UID 10001. Azure Container Apps must mount the Azure Files share at
+  `/mnt/echo-persist` before the revision starts.
+- `download_real_bundle()` keeps the in-progress bundle in
+  `/mnt/echo-persist/.echo-real-v1.r2-staging`. Each completed object is moved from a `.part` file only after byte
+  size and SHA-256 match the R2 manifest. A later attempt reuses valid files, removes invalid/incomplete files and
+  retries them, then atomically installs the complete verified bundle. A matching valid installed bundle is reused;
+  when `ECHO_EXPECTED_DATASET_VERSION` is pinned, this cache check can also succeed without contacting R2.
+- Local development retains its existing `ECHO_BUNDLE_ROOT` default and does not require an Azure Files mount.
+- Storage setup (prepare a file share with enough quota for the old bundle plus staging; 10 GiB minimum recommended):
+
+  ```bash
+  az containerapp env storage set \
+    --resource-group rg-echo-prod \
+    --name env-echo-prod \
+    --storage-name echo-persist \
+    --storage-type AzureFile \
+    --azure-file-account-name "$AZURE_FILE_ACCOUNT" \
+    --azure-file-account-key "$AZURE_FILE_KEY" \
+    --azure-file-share-name "$AZURE_FILE_SHARE" \
+    --access-mode ReadWrite
+  ```
+
+- Merge this volume and mount into the existing Container App YAML, preserving its current image, R2 secret
+  references, probes, ingress, and scale settings; then apply it with
+  `az containerapp update --resource-group rg-echo-prod --name echo-nisar-app --yaml <merged-app.yaml>`:
+
+  ```yaml
+  properties:
+    template:
+      volumes:
+        - name: echo-persist
+          storageName: echo-persist
+          storageType: AzureFile
+      containers:
+        - name: echo-nisar-app
+          env:
+            - name: ECHO_BUNDLE_ROOT
+              value: /mnt/echo-persist/echo-real-v1
+          volumeMounts:
+            - volumeName: echo-persist
+              mountPath: /mnt/echo-persist
+  ```
+
+- AI usage — 2026-11-15 — Codex — resumable Azure Files staging, checksum reuse/redownload, tests, and deploy notes —
+  reviewed by Codex, pending human review.
+
 ## Handoff blockers
 
 - Person A: the current checked-in frontend still lacks the split brief's `/dataset` bootstrap, `/availability`-driven

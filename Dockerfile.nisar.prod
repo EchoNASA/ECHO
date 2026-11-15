@@ -1,11 +1,11 @@
-# Production image: real NISAR data is downloaded from private R2 at startup.
+# Production image: R2 data and resumable staging live on the Azure Files mount.
 FROM python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     ECHO_DATA_MODE=real \
-    ECHO_BUNDLE_ROOT=/tmp/echo-real-v1 \
+    ECHO_BUNDLE_ROOT=/mnt/echo-persist/echo-real-v1 \
     ECHO_WEB_DIR=/opt/echo/web \
     PORT=7860
 
@@ -41,6 +41,8 @@ COPY orion/nisar/water_screen.py /opt/echo/orion/nisar/water_screen.py
 COPY web/ /opt/echo/web/
 
 RUN useradd --system --uid 10001 --create-home echo \
+    && mkdir -p /mnt/echo-persist \
+    && chown echo:echo /mnt/echo-persist \
     && chown -R echo:echo /opt/echo
 
 USER 10001:10001
