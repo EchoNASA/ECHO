@@ -77,39 +77,21 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      # 9. Authenticate with GHCR on main only
-      - name: Login to GHCR
-        if: github.ref == 'refs/heads/main'
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      # 10. Build production image
-      # Main: publish to GHCR.
-      # Other branches: load image locally for smoke tests.
+      # 9. Build image locally (do not publish yet)
       - name: Build production image
         uses: docker/build-push-action@v6
         with:
           context: .
           file: Dockerfile.nisar.prod
-          push: ${{ github.ref == 'refs/heads/main' }}
-          load: ${{ github.ref != 'refs/heads/main' }}
+          push: false
+          load: true
           tags: |
             ${{ steps.image.outputs.name }}:sha-${{ github.sha }}
             ${{ steps.image.outputs.name }}:latest
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      # 11. Pull published image locally on main.
-      - name: Pull production image for smoke tests
-        if: github.ref == 'refs/heads/main'
-        run: |
-          docker pull \
-            ${{ steps.image.outputs.name }}:sha-${GITHUB_SHA}
-
-      # 12. Verify production dependencies and Python imports.
+      # 10. Verify production dependencies and Python imports
       - name: Smoke test production image imports
         run: |
           docker run --rm \
@@ -118,7 +100,7 @@ jobs:
             ${{ steps.image.outputs.name }}:sha-${GITHUB_SHA} \
             -c "import fastapi, uvicorn, rasterio, rio_tiler, numpy, scipy, skimage, pyproj, boto3; from orion.nisar.serve import create_serving_app; print('Production imports OK')"
 
-      # 13. Verify production refuses to start without R2.
+      # 11. Verify production refuses to start without R2
       - name: Verify production refuses missing R2 configuration
         shell: bash
         run: |
@@ -147,7 +129,23 @@ jobs:
 
           echo "Production correctly refused missing R2 configuration."
 
-      # 14. Record immutable image reference.
+      # 12. Authenticate with GHCR only on main
+      - name: Login to GHCR
+        if: github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # 13. Publish only after all tests and smoke checks pass
+      - name: Publish verified image to GHCR
+        if: github.ref == 'refs/heads/main'
+        run: |
+          docker push "${{ steps.image.outputs.name }}:sha-${GITHUB_SHA}"
+          docker push "${{ steps.image.outputs.name }}:latest"
+
+      # 14. Record immutable image reference
       - name: Record image reference
         run: |
           echo "Production image:"
