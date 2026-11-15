@@ -1,0 +1,50 @@
+# Generated with AI assistance (Claude Code) — reviewed by lane E (orchestrator)
+# Real NISAR data, mounted at run time (not baked in): build the slim copy first with
+#   PYTHONPATH=. uv run python scripts/nisar_slim_deploy.py data/nisar data/deploy/nisar
+# then
+#   docker build -f Dockerfile.real -t echo-real .
+#   docker run -p 7860:7860 -v "$PWD/data/deploy/nisar:/opt/echo/data/nisar:ro" echo-real
+FROM python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    ECHO_DATA_MODE=real \
+    ECHO_BUNDLE_ROOT=/opt/echo/data/nisar \
+    NISAR_DATA=/opt/echo/data/nisar \
+    ECHO_WEB_DIR=/opt/echo/web \
+    PORT=7860
+
+WORKDIR /opt/echo
+COPY requirements-deploy.txt /opt/echo/requirements-deploy.txt
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libexpat1 \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir -r requirements-deploy.txt
+
+# Explicit serving dependency allowlist; do not copy the processing tree or raw data.
+COPY orion/__init__.py /opt/echo/orion/__init__.py
+COPY orion/config.py /opt/echo/orion/config.py
+COPY orion/nisar/__init__.py /opt/echo/orion/nisar/__init__.py
+COPY orion/nisar/api.py /opt/echo/orion/nisar/api.py
+COPY orion/nisar/bundle.py /opt/echo/orion/nisar/bundle.py
+COPY orion/nisar/config.py /opt/echo/orion/nisar/config.py
+COPY orion/nisar/contracts.py /opt/echo/orion/nisar/contracts.py
+COPY orion/nisar/moves.py /opt/echo/orion/nisar/moves.py
+COPY orion/nisar/providers.py /opt/echo/orion/nisar/providers.py
+COPY orion/nisar/serve.py /opt/echo/orion/nisar/serve.py
+COPY orion/nisar/style.py /opt/echo/orion/nisar/style.py
+COPY orion/nisar/terrain.py /opt/echo/orion/nisar/terrain.py
+COPY orion/nisar/water3d.py /opt/echo/orion/nisar/water3d.py
+COPY orion/nisar/swot.py /opt/echo/orion/nisar/swot.py
+COPY orion/nisar/vegetation.py /opt/echo/orion/nisar/vegetation.py
+COPY orion/nisar/water_screen.py /opt/echo/orion/nisar/water_screen.py
+COPY orion/nisar/area_synthesis.py /opt/echo/orion/nisar/area_synthesis.py
+COPY orion/nisar/region_story.py /opt/echo/orion/nisar/region_story.py
+COPY web/ /opt/echo/web/
+
+RUN useradd --system --uid 10001 --create-home echo && mkdir -p /opt/echo/data/nisar && chown -R echo:echo /opt/echo
+
+USER 10001:10001
+EXPOSE 7860
+CMD ["sh", "-c", "exec uvicorn orion.nisar.serve:app --host 0.0.0.0 --port ${PORT:-7860}"]

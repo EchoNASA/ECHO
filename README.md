@@ -55,6 +55,19 @@ uv run python scripts/nisar_build_checkpoints.py <aoi>       # check points: NIS
 
 Tests: `uv run pytest tests/nisar -m "not slow" -q` and `node --test web/`.
 
+## Deploy (about 3.2 GB of data, 0.8 GB image)
+
+```bash
+PYTHONPATH=. uv run python scripts/nisar_slim_deploy.py data/nisar data/deploy/nisar   # 10.5 GB -> 3.2 GB
+docker build -f Dockerfile.real -t echo-real .
+docker run -d -p 7860:7860 -v "$PWD/data/deploy/nisar:/opt/echo/data/nisar:ro" echo-real
+```
+
+The slim copy stores the radar stacks at 20 m (the app's display resolution) and compresses every layer; all
+findings, check points and comparisons were computed at full resolution beforehand and are unchanged. Any host
+with ~4 GB free disk and 2 GB RAM works (no GPU, no outbound network). To move it, copy `data/deploy/nisar`
+(e.g. `rsync -a data/deploy/nisar server:echo-data/`) and point the `-v` mount at it.
+
 ## Where things are
 
 | Path | What |

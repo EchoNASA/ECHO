@@ -1,0 +1,67 @@
+# Generated with AI assistance (Claude Code) — reviewed by lane E (orchestrator)
+"""Make a small, deployable copy of data/nisar (the original is never modified).
+
+  PYTHONPATH=. uv run python scripts/nisar_slim_deploy.py data/nisar deploy/data/nisar
+
+- stack/*.tif (float32 dB, the bulk): resampled to 20 m (the app's display resolution) and written as
+  deflate + floating-point-predictor COGs. Summaries, events and check points were computed at full resolution
+  beforehand and are copied unchanged; only live spot charts / region timelines read the 20 m stack.
+- products/*.tif (uint8 masks, stored uncompressed): same pixels, deflate COGs.
+- everything else under each AOI is copied as is; *.h5 leftovers, _scratch and _tmp* files are skipped.
+Then the bundle manifest (checksums) is rebuilt for the new files.
+"""
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import rasterio
+from rasterio.enums import Resampling
+
+TARGET_RES_M = 20.0
+SKIP = ("_scratch", "_tmp")
+
+
+def cog(src: Path, dst: Path, resample: bool):
+    with rasterio.open(src) as r:
+        f = max(1, round(TARGET_RES_M / abs(r.res[0]))) if resample else 1
+        h, w = -(-r.height // f), -(-r.width // f)
+        data = r.read(out_shape=(r.count, h, w), resampling=Resampling.average)
+        prof = r.profile.copy()
+        prof.update(driver="COG", height=h, width=w, transform=r.transform * r.transform.scale(r.width / w, r.height / h),
+                    compress="DEFLATE", predictor=3 if data.dtype.kind == "f" else 2, level=9, blocksize=256,
+                    overview_resampling="average" if data.dtype.kind == "f" else "nearest", BIGTIFF="IF_SAFER")
+        for k in ("blockxsize", "blockysize", "tiled", "interleave"):
+            prof.pop(k, None)
+        descriptions = r.descriptions
+        tags = r.tags()
+    with rasterio.open(dst, "w", **prof) as out:
+        out.write(data)
+        if any(descriptions):
+            out.descriptions = descriptions
+        if tags:
+            out.update_tags(**tags)
+
+
+def main(src_root, dst_root):
+    src_root, dst_root = Path(src_root), Path(dst_root)
+    dst_root.mkdir(parents=True, exist_ok=True)
+    for path in sorted(src_root.rglob("*")):
+        rel = path.relative_to(src_root)
+        if path.is_dir() or any(part.startswith(SKIP) for part in rel.parts) or path.suffix == ".h5":
+            continue
+        dst = dst_root / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        in_stack, in_products = rel.parts[1:2] == ("stack",), rel.parts[1:2] == ("products",)
+        if path.suffix == ".tif" and len(rel.parts) == 3 and (in_stack or in_products):
+            cog(path, dst, resample=in_stack)
+        else:
+            shutil.copy2(path, dst)
+    subprocess.run([sys.executable, str(Path(__file__).parent / "nisar_make_real_bundle.py"),
+                    "--data-root", str(dst_root), "--output-root", str(dst_root)], check=True)
+    total = sum(p.stat().st_size for p in dst_root.rglob("*") if p.is_file())
+    print(f"{dst_root}: {total / 1e9:.2f} GB")
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:3])
