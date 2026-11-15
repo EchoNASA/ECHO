@@ -24,3 +24,9 @@ def test_findings_moves_and_events():
 
 def test_findings_empty_summary_no_crash():
     assert findings({"water_km2": {}, "n_events": 0, "moves_pct": {}, "changes": []}) == []
+
+
+def test_water_sentences_are_labelled_estimates():
+    for water in ({"2026-07-10": 2.0, "2026-08-15": 10.0}, {"2026-07-10": 2.0}):
+        out = findings({"water_km2": water, "changes": [], "n_events": 0, "moves_pct": {}})
+        assert "estimate" in out[0] and "refit" in out[0]

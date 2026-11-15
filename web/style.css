@@ -529,6 +529,54 @@ button.tile:hover { border-color: rgba(136,192,208,.5); }
 .ev-story-in { animation: ev-story-in .45s ease-out; }
 @keyframes ev-story-in { from { opacity: .35; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .ev-story-in { animation: none; } }
+
+/* ---------- bug-fix pass + flood check points ---------- */
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.mobile-only { display: none !important; }
+.b-err { color: var(--n11); border-color: rgba(191,97,106,.55); background: rgba(191,97,106,.1); }
+.b-cand { color: var(--n15); border-color: rgba(180,142,173,.55); background: rgba(180,142,173,.1); }
+.gap-warn { color: var(--n13); font-size: 12px; line-height: 1.4; }
+.area-limits { margin-top: 8px; font-size: 12px; color: var(--n4); }
+.area-limits summary { cursor: pointer; color: var(--n8); font-weight: 500; }
+.area-limits ul { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; line-height: 1.45; }
+.compare-window-note { display: flex; flex-direction: column; gap: 4px; line-height: 1.45; font-size: 11px; }
+.compare-window-note:empty { display: none; }
+.compare-body { display: flex; flex-direction: column; gap: 14px; }
+@media (min-width: 761px) { .compare-window-note { display: none; } } /* desktop shows the same caveat in the .between strip */
+.spot-verdict { display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; }
+.spot-verdict:empty { display: none; }
+.verdict-line { font-size: 13px; font-weight: 600; }
+.verdict-label.v-drop { color: var(--n14); } .verdict-label.v-none { color: var(--n13); } .verdict-label.v-nodata { color: var(--n12); }
+
+/* flood check points (left panel section, map labels) */
+.cp-section { margin-top: 4px; }
+.cp-list { display: flex; flex-direction: column; gap: 6px; }
+.cp-item { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--n3); background: var(--n1); }
+.cp-item:hover { border-color: rgba(180,142,173,.6); }
+.cp-item[aria-pressed="true"] { background: var(--n2); border-color: var(--n15); }
+.cp-rank { flex: none; width: 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; color: var(--n0); background: var(--n15); }
+.cp-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.cp-name { font-size: 13px; font-weight: 600; }
+.cp-ev { font-size: 11px; line-height: 1.35; color: var(--n4); }
+.cp-card { margin-top: 8px; padding: 12px; border-radius: 10px; border: 1px dashed var(--n15); background: rgba(36,41,51,.6); display: flex; flex-direction: column; gap: 10px; }
+.cp-facts { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.cp-facts > div { display: flex; justify-content: space-between; gap: 8px; }
+.cp-facts .k { color: var(--n4); }
+.cp-actions { display: flex; flex-direction: column; gap: 6px; }
+.cp-actions .btn { height: 34px; justify-content: flex-start; }
+.cp-text { font-size: 12px; line-height: 1.5; color: var(--n5); }
+.cp-note { font-size: 11.5px; color: var(--n4); border-top: 1px solid var(--n3); padding-top: 8px; }
+.cp-verdict { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; }
+.cp-verdict:empty { display: none; }
+.cp-label { padding: 1px 7px; border: 1.5px dashed var(--n15); border-radius: 6px; background: rgba(46,52,64,.92); color: var(--n6); font-size: 11px; font-weight: 700; line-height: 1.5; }
+.cp-label.cp-sel { background: var(--n15); color: var(--n0); border-style: solid; }
+
+@media (max-width: 760px) {
+  .mobile-only { display: inline-flex !important; }
+  /* Compact compare card: header + window caveat only, so it no longer sits on the swipe handle. */
+  .compare-card.compact .compare-body { display: none; }
+  .compare-card.compact { gap: 6px; }
+}
 .synth { display: flex; flex-direction: column; gap: 10px; }
 .synth-bar { display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: var(--n3); }
 .synth-bar span { display: block; height: 100%; }

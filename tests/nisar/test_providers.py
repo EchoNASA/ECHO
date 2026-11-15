@@ -177,3 +177,33 @@ def test_provider_series_sampling(sample_demo_bundle):
     # Point completely outside raster
     with pytest.raises(PointOutsideCoverage):
         provider.series("sample_aoi", lon=90.0, lat=10.0)
+
+
+def _rewrite_manifest(root, mutate):
+    manifest = json.loads((root / "bundle.json").read_text())
+    mutate(manifest)
+    (root / "bundle.json").write_text(json.dumps(manifest))
+
+
+def test_series_hv_is_none_when_hv_asset_missing(sample_demo_bundle):
+    _rewrite_manifest(sample_demo_bundle, lambda m: m["aois"][0].__setitem__(
+        "assets", [a for a in m["aois"][0]["assets"] if a["layer"] != "hv"]))
+    res = DemoProvider.from_root(sample_demo_bundle).series("sample_aoi", lon=84.005, lat=27.495)
+    assert res["hh"] == [-12.5] and res["hv"] == [None]  # never HH values relabelled as "hv"
+
+
+def test_series_reads_hv_from_its_own_file(sample_demo_bundle):
+    hv_path = sample_demo_bundle / "aois" / "sample_aoi" / "stack" / "hv_2026-09-28.tif"
+    with rasterio.open(hv_path, "w", driver="GTiff", height=10, width=10, count=1, dtype=np.float32,
+                       crs="EPSG:4326", transform=from_origin(84.0, 27.5, 0.001, 0.001)) as dst:
+        dst.write(np.full((10, 10), -27.25, np.float32), 1)
+    rel = "aois/sample_aoi/stack/hv_2026-09-28.tif"
+
+    def mutate(m):
+        m["files"][rel] = {"sha256": compute_file_sha256(hv_path)}
+        for a in m["aois"][0]["assets"]:
+            if a["layer"] == "hv":
+                a["path"], a["band"] = rel, 1
+    _rewrite_manifest(sample_demo_bundle, mutate)
+    res = DemoProvider.from_root(sample_demo_bundle).series("sample_aoi", lon=84.005, lat=27.495)
+    assert res["hh"] == [-12.5] and res["hv"] == [-27.25]

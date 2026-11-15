@@ -5,8 +5,10 @@ Provides tiles, pixel time-series, summaries, events, and dataset capabilities
 backed by a pluggable DatasetProvider (DemoProvider, RealProvider, or legacy directory).
 """
 import json
+import logging
 import math
 import threading
+import re
 from pathlib import Path
 from typing import Optional
 
@@ -20,7 +22,7 @@ from rio_tiler.errors import TileOutsideBounds
 from rio_tiler.io import Reader
 from rio_tiler.utils import render as rt_render
 
-from orion.nisar.config import AOIS, MISSION_GAPS
+from orion.nisar.config import AOIS, MISSION_GAPS, checkpoints as aoi_checkpoints
 from orion.nisar.contracts import (
     DatasetProvider,
     PointOutsideCoverage,
@@ -35,6 +37,8 @@ from rasterio.features import bounds as rio_bounds
 from orion.nisar.style import LAYERS, LEGENDS, display_range as style_display_range, render as style_render
 
 
+log = logging.getLogger(__name__)
+_ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 SYNTH_MIN_AREA_KM2 = 0.5  # same floor as the map's default outline filter (web/nisar.js SIGNIFICANT_AREA_KM2)
 SYNTH_MAX_REGIONS = 1000
 
@@ -81,7 +85,20 @@ class LegacyDirectoryProvider:
                 "stretch": cfg["stretch"],
                 "dates": [d for d, _ in dated],
                 "has_summary": has_summary,
+                "checkpoints": aoi_checkpoints(name),
             })
+        return out
+
+    @staticmethod
+    def _product_index(products_dir: Path, layer: str) -> dict:
+        """{ISO date: path} for products_dir/<layer>_<YYYY-MM-DD>.tif files that actually exist. raster() looks
+        a requested date up in this index instead of joining URL input into a filesystem path (AGENTS rule 8)."""
+        out = {}
+        if products_dir.exists():
+            for p in products_dir.glob(f"{layer}_*.tif"):
+                suffix = p.stem[len(layer) + 1:]
+                if _ISO_DATE.match(suffix):
+                    out[suffix] = p
         return out
 
     def legends(self) -> dict:
@@ -100,12 +117,15 @@ class LegacyDirectoryProvider:
         has_summary = (products_dir / "summary.json").exists()
         has_events = (products_dir / "events.geojson").exists()
 
-        water_dates = sorted(
-            d for d, _ in _find_stack(stack_dir, cfg["track"])
-            if (products_dir / f"water_{d.replace('-', '')}.tif").exists()
-            or (products_dir / f"water_{d}.tif").exists()
-        )
+        water_dates = sorted(set(dated) & set(self._product_index(products_dir, "water")))
         has_change = (products_dir / "change.tif").exists()
+        change_pair = (None, None)
+        if has_change and has_summary:
+            try:
+                last = (json.loads((products_dir / "summary.json").read_text()).get("changes") or [])[-1]
+                change_pair = (last["date_a"], last["date_b"])
+            except (ValueError, LookupError, TypeError):
+                change_pair = (None, None)
         has_moves = (products_dir / "moves.tif").exists()
 
         return {
@@ -122,8 +142,8 @@ class LegacyDirectoryProvider:
                 "change": {
                     "per_date": False,
                     "available": has_change,
-                    "date_a": None,
-                    "date_b": None,
+                    "date_a": change_pair[0],
+                    "date_b": change_pair[1],
                     "reason": None if has_change else "Not built",
                 },
                 "moves": {
@@ -132,7 +152,8 @@ class LegacyDirectoryProvider:
                     "reason": None if has_moves else "Not built",
                 },
                 "fv": {
-                    "per_date": False,
+                    "per_date": True,
+                    "dates": [],
                     "available": False,
                     "reason": "Flood vulnerability not generated for legacy unbundled data",
                 },
@@ -181,9 +202,13 @@ class LegacyDirectoryProvider:
                 nodata=float("nan"),
             )
 
-        p = (products_dir / f"{layer}_{date}.tif") if spec["per_date"] else (products_dir / f"{layer}.tif")
-        if not p.exists():
-            raise UnavailableProduct(f"{layer} is not available for {aoi}/{date}")
+        if spec["per_date"]:
+            # Never join the URL's date into a path: only dates already present in the index are servable.
+            p = self._product_index(products_dir, layer).get(date) if isinstance(date, str) else None
+        else:
+            p = products_dir / f"{layer}.tif"
+        if p is None or not p.exists():
+            raise UnavailableProduct(f"{layer} is not available for {aoi} on the requested date")
         return RasterAsset(
             path=p,
             band=1,
@@ -270,10 +295,11 @@ def create_app(
                 "dataset_version": meta.get("dataset_version"),
                 "mode": meta.get("mode"),
             }
-        except Exception as e:
+        except Exception:
+            log.exception("readyz: dataset metadata unavailable")
             return JSONResponse(
                 status_code=503,
-                content={"status": "unavailable", "detail": str(e)},
+                content={"status": "unavailable", "detail": "dataset unavailable"},
             )
 
     @app.get("/api/nisar/dataset")
@@ -495,8 +521,9 @@ def create_app(
                 img = r.tile(x, y, z, indexes=asset.band, resampling_method=resampling)
         except TileOutsideBounds:
             return Response(status_code=204)
-        except Exception as e:
-            raise HTTPException(500, f"tile rendering error: {e}")
+        except Exception:
+            log.exception("tile rendering failed for %s/%s/%s/%s/%s/%s", aoi, layer, date, z, x, y)
+            raise HTTPException(500, "tile rendering error")
 
         data_slice = img.data[0] if img.data.ndim == 3 else img.data
         kind_type = np.float32 if asset.kind == "gray" else np.uint8

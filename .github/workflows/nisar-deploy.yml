@@ -63,16 +63,16 @@ jobs:
           assert json.loads(body)["synthetic"] is True
           assert headers["X-Echo-Data-Mode"] == "demo"
           _, _, aois = get("/api/nisar/aois")
-          assert json.loads(aois)[0]["name"] == "demo_gandak"
-          _, _, availability = get("/api/nisar/demo_gandak/availability")
+          assert json.loads(aois)[0]["name"] == "demo_synthetic"
+          _, _, availability = get("/api/nisar/demo_synthetic/availability")
           assert json.loads(availability)["status"] == "ready"
-          _, _, series = get("/api/nisar/demo_gandak/series?lon=87.01&lat=27.55")
+          _, _, series = get("/api/nisar/demo_synthetic/series?lon=87.01&lat=27.55")
           assert json.loads(series)["hh"]
-          _, _, csv = get("/api/nisar/demo_gandak/series.csv?lon=87.01&lat=27.55")
+          _, _, csv = get("/api/nisar/demo_synthetic/series.csv?lon=87.01&lat=27.55")
           assert csv.startswith(b"date,hh_db,hv_db")
-          _, _, events = get("/api/nisar/demo_gandak/events.geojson")
+          _, _, events = get("/api/nisar/demo_synthetic/events.geojson")
           assert json.loads(events)["echo:mode"] == "demo"
-          _, _, tile = get("/api/nisar/demo_gandak/tiles/hh/2026-10-01/10/759/430.png")
+          _, _, tile = get("/api/nisar/demo_synthetic/tiles/hh/2026-10-01/10/759/430.png")
           assert tile.startswith(b"\x89PNG\r\n\x1a\n")
           assert max(Image.open(BytesIO(tile)).getchannel("A").get_flattened_data()) > 0
           assert b"MapLibre" in get("/vendor/maplibre-gl.js")[2]
@@ -110,14 +110,18 @@ jobs:
             orion/nisar/providers.py orion/nisar/serve.py orion/nisar/style.py \
             scripts/nisar_make_demo.py web | tar -x -C "$stage"
           mv "$stage/Dockerfile.nisar" "$stage/Dockerfile"
+          # Delete the token file on ANY exit (success or failure), not only after a successful push.
+          trap 'rm -f "$RUNNER_TEMP/hf-credentials"' EXIT
           printf 'https://user:%s@huggingface.co\n' "$HF_TOKEN" > "$RUNNER_TEMP/hf-credentials"
           chmod 600 "$RUNNER_TEMP/hf-credentials"
           git config --global credential.helper "store --file=$RUNNER_TEMP/hf-credentials"
           git clone "https://huggingface.co/spaces/${HF_SPACE_ID}" "$RUNNER_TEMP/space-repo"
-          cp -a "$stage"/. "$RUNNER_TEMP/space-repo"/
+          # Mirror the staged source so files removed upstream are removed from the Space too; keep the Space's
+          # own git metadata, README.md (Space YAML config) and .gitattributes (LFS rules).
+          rsync -a --delete --exclude '.git/' --exclude 'README.md' --exclude '.gitattributes' \
+            "$stage"/ "$RUNNER_TEMP/space-repo"/
           git -C "$RUNNER_TEMP/space-repo" config user.name "github-actions[bot]"
           git -C "$RUNNER_TEMP/space-repo" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git -C "$RUNNER_TEMP/space-repo" add -A
           git -C "$RUNNER_TEMP/space-repo" commit -m "Preview ${REVISION}"
           git -C "$RUNNER_TEMP/space-repo" push origin main
-          rm -f "$RUNNER_TEMP/hf-credentials"

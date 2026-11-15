@@ -20,20 +20,9 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from orion.nisar.config import MISSION_GAPS, aoi as get_aoi, data_root, manifest as get_manifest  # noqa: E402
 
-# The real, scientifically-compatible cohort per AOI (see docs/lanes/DATA.md Task 1/5). Every other
-# downloaded date for that AOI is still served as raw HH/HV imagery, just not part of the analysis.
-ANALYSIS_DATES = {
-    "nepal_gandak": ["2026-07-06", "2026-08-23", "2026-09-04", "2026-09-16", "2026-09-28", "2026-10-10"],
-    "nepal_rasuwa": ["2026-06-20", "2026-07-02", "2026-07-14", "2026-07-26", "2026-08-19",
-                     "2026-08-31", "2026-09-12", "2026-09-24", "2026-10-06", "2026-10-18"],
-    # Only 4 of the 28/16 available dates were fetched (a representative sample, not the full archive) --
-    # all 4 share one grid/config per AOI so all 4 are a valid analysis cohort.
-    "haylibubbi_volcano": ["2025-11-10", "2025-11-22", "2025-12-04", "2026-10-24"],
-    "khumbu_glacier": ["2025-11-25", "2026-07-11", "2026-09-21", "2026-11-08"],
-    # 2026-09-13 deliberately omitted: see LIMITATIONS below (radiometric anomaly, same exclude_dates as config.py).
-    "crosswhite_fire": ["2026-06-21", "2026-07-03", "2026-07-15", "2026-07-27", "2026-08-20",
-                        "2026-09-01", "2026-09-25", "2026-10-07", "2026-10-19"],
-}
+# The real, scientifically-compatible cohort per AOI now lives in config.AOIS[<aoi>]["analysis_dates"] (see
+# docs/lanes/DATA.md Task 1/5) -- the same list build() uses by default, so the bundle and the build can't drift.
+# Every other downloaded date for that AOI is still served as raw HH/HV imagery, just not part of the analysis.
 LIMITATIONS = {
     "nepal_gandak": [
         "2026-06-24, 2026-07-18, 2026-08-11 and 2026-10-22 use a different acquisition config (10 m pixels, "
@@ -94,13 +83,38 @@ def _find_stack(stack_dir: Path, track: str):
     return sorted(out)
 
 
+def _latest_change_pair(products_dir: Path):
+    """(date_a, date_b) of the pair build() wrote to change.tif (the summary's last change), or (None, None)."""
+    summary_path = products_dir / "summary.json"
+    if not summary_path.exists():
+        return (None, None)
+    changes = json.loads(summary_path.read_text()).get("changes") or []
+    return (changes[-1]["date_a"], changes[-1]["date_b"]) if changes else (None, None)
+
+
+def check_cohort(aoi_name: str, products_dir: Path, analysis_dates: list):
+    """Refuse to pack change/moves/summary/events built from a different date set than the advertised cohort:
+    summary.provenance.selected_dates (what build() actually stacked) must equal analysis_dates."""
+    summary_path = products_dir / "summary.json"
+    if not summary_path.exists():
+        return
+    summary = json.loads(summary_path.read_text())
+    built = (summary.get("provenance") or {}).get("selected_dates")
+    if built is None:
+        built = summary.get("dates")
+    if list(built or []) != list(analysis_dates):
+        raise ValueError(f"{aoi_name}: products were built from dates {built}, not the analysis cohort "
+                         f"{analysis_dates}; rebuild with build('{aoi_name}') before packing")
+
+
 def build_aoi_entry(aoi_name: str, root: Path, bundle_root: Path):
     cfg = get_aoi(aoi_name)
     stack_dir = root / aoi_name / "stack"
     products_dir = root / aoi_name / "products"
     dated_paths = _find_stack(stack_dir, cfg["track"])
     raw_dates = [d for d, _ in dated_paths]
-    analysis_dates = [d for d in ANALYSIS_DATES.get(aoi_name, []) if d in raw_dates]
+    analysis_dates = [d for d in cfg.get("analysis_dates", []) if d in raw_dates]
+    check_cohort(aoi_name, products_dir, analysis_dates)
 
     assets = []
     for d, p in dated_paths:
@@ -137,6 +151,7 @@ def build_aoi_entry(aoi_name: str, root: Path, bundle_root: Path):
                "reason": None if fv_dates else "no WorldCover layer for this AOI yet: flooded-vegetation "
                                                 "detection needs land cover to tell flooded canopy from open water"},
     }
+    change_pair = _latest_change_pair(products_dir)
     for layer, fname, nodata in (("change", "change.tif", 255), ("moves", "moves.tif", 0)):
         fp = products_dir / fname
         if fp.exists():
@@ -146,6 +161,9 @@ def build_aoi_entry(aoi_name: str, root: Path, bundle_root: Path):
             avail_layers[layer] = {"per_date": False, "available": True, "reason": None}
         else:
             avail_layers[layer] = {"per_date": False, "available": False, "reason": "not built"}
+        if layer == "change":  # same contract as the demo bundle: which pair change.tif shows
+            avail_layers[layer]["date_a"], avail_layers[layer]["date_b"] = (
+                change_pair if avail_layers[layer]["available"] else (None, None))
 
     summary_path = products_dir / "summary.json"
     events_path = products_dir / "events.geojson"

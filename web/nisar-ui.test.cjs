@@ -262,6 +262,83 @@ test('surface disturbance outline colour differs from the HH-change "brighter" c
   assert.match(src, /regionAt\(state\.regions, event\.lngLat\.lng, event\.lngLat\.lat\)/);
 });
 
+test('asList / provenance / change pair / gap span normalise API drift honestly', async () => {
+  const { asList, provenanceOf, changePairOf, pairSpansGap } = await helpers();
+  assert.deepEqual(asList('one'), ['one']); assert.deepEqual(asList(['a', '', 3, 'b']), ['a', 'b']); assert.deepEqual(asList(null), []);
+  assert.equal(provenanceOf(null), 'unknown'); assert.equal(provenanceOf({ mode: 'demo' }), 'synthetic');
+  assert.equal(provenanceOf({ mode: 'real', synthetic: true }), 'synthetic'); assert.equal(provenanceOf({ mode: 'real' }), 'real');
+  const av = { layers: { change: { date_a: '2026-09-04', date_b: '2026-09-16' } } };
+  assert.deepEqual(changePairOf(av, null), ['2026-09-04', '2026-09-16']);
+  const one = { changes: [{ date_a: '2026-08-01', date_b: '2026-08-13' }] };
+  assert.deepEqual(changePairOf(null, one), ['2026-08-01', '2026-08-13']);
+  assert.equal(changePairOf(null, { changes: [...one.changes, { date_a: '2026-08-13', date_b: '2026-08-25' }] }), null);
+  assert.equal(changePairOf(null, null), null);
+  assert.equal(pairSpansGap('2026-07-30', '2026-08-23', [['2026-08-01', '2026-08-20', 'x']]), true);
+  assert.equal(pairSpansGap('2026-08-23', '2026-09-04', [['2026-08-01', '2026-08-20', 'x']]), false);
+});
+
+test('spot errors are mapped from the API detail, not assumed to be a radar swath', async () => {
+  const { spotErrorMessage } = await helpers();
+  const e = (status, message) => Object.assign(new Error(message), { status });
+  assert.match(spotErrorMessage(e(404, 'point outside AOI')), /outside the data for this area/);
+  assert.doesNotMatch(spotErrorMessage(e(404, 'point outside AOI')), /swath/);
+  assert.match(spotErrorMessage(e(404, 'no coverage at point')), /outside the data/);
+  assert.match(spotErrorMessage(e(404, 'unknown AOI: x')), /does not know this study area/);
+  assert.match(spotErrorMessage(e(404, 'outside radar swath')), /swath/);
+  assert.match(spotErrorMessage(e(500, 'boom')), /Could not load this location: boom/);
+});
+
+test('check points: bbox helpers, normalisation, evidence line', async () => {
+  const { bboxBounds, bboxRing, checkpointsOf, checkpointEvidenceLine } = await helpers();
+  assert.deepEqual(bboxBounds([1, 2, 3, 4]), [[1, 2], [3, 4]]);
+  assert.equal(bboxBounds([3, 2, 1, 4]), null); assert.equal(bboxBounds(null), null); assert.equal(bboxBounds([1, 2, 3]), null);
+  assert.equal(bboxRing([1, 2, 3, 4]).length, 5);
+  assert.deepEqual(checkpointsOf({}), []); assert.deepEqual(checkpointsOf({ checkpoints: 'x' }), []);
+  const item = (rank, extra = {}) => ({ id: `c${rank}`, rank, name: `N${rank}`, country: 'XX', bbox: [10, 20, 11, 21], point: [10.5, 20.5], status: 'candidate',
+    evidence: { nisar_dark_km2: 18, s2_before: { date: '2026-08-01', water_km2: 8.6 }, s2_after: { date: '2026-09-01', water_km2: 18.7 } },
+    check: { water_dates: ['2026-08-01', '2026-09-01'], change_pair: ['2026-08-01', '2026-08-13'], recovery_date: '2026-10-01', expect: 'dark' }, ...extra });
+  const list = checkpointsOf({ checkpoints: [item(2), { id: 'bad', bbox: [1, 1, 0, 0] }, item(1, { point: null, check: { water_dates: ['x', 'y'] } })] });
+  assert.deepEqual(list.map(c => c.id), ['c1', 'c2']);
+  assert.deepEqual(list[0].point, [10.5, 20.5]); assert.equal(list[0].waterDates, null); assert.deepEqual(list[1].waterDates, ['2026-08-01', '2026-09-01']);
+  assert.equal(checkpointEvidenceLine(list[1]), 'Radar: 18 km² darker · Sentinel-2 water 8.6 → 18.7 km²');
+  assert.equal(checkpointEvidenceLine({}), '');
+});
+
+test('check point verdict: single-pixel HH delta, 3 dB threshold, missing data', async () => {
+  const { checkpointVerdict, fmtDeltaDb, verdictLabel } = await helpers();
+  const series = { dates: ['2026-08-01', '2026-08-13', '2026-09-01'], hh: [-8, null, -13.5] };
+  let v = checkpointVerdict(series, '2026-08-01', '2026-09-01');
+  assert.equal(v.status, 'drop'); assert.equal(v.delta, -5.5); assert.equal(fmtDeltaDb(v.delta), '−5.5 dB'); assert.match(verdictLabel(v), /drop found \(≥3 dB\)/);
+  assert.equal(checkpointVerdict({ dates: ['a', 'b'], hh: [-8, -10.9] }, 'a', 'b').status, 'none');
+  assert.equal(checkpointVerdict({ dates: ['a', 'b'], hh: [-8, -11] }, 'a', 'b').status, 'drop'); // exactly 3 dB counts
+  v = checkpointVerdict(series, '2026-08-01', '2026-08-13');
+  assert.equal(v.status, 'nodata'); assert.equal(v.delta, null); assert.match(verdictLabel(v), /stripe or gap/);
+  assert.equal(checkpointVerdict(series, '2026-08-01', '2027-01-01').status, 'nodata');
+  assert.equal(checkpointVerdict(null, 'a', 'b').status, 'nodata');
+  assert.equal(fmtDeltaDb(2), '+2.0 dB'); assert.equal(fmtDeltaDb(null), 'n/a');
+});
+
+test('check point real-data check: normalised, badge and one honest line', async () => {
+  const { checkpointsOf, realCheckOf, checkpointBadge, checkpointRealCheckLine } = await helpers();
+  const rc = { checked_on: '2026-11-14', pin_dhh_db: 2.8, water_pct: [25.3, 28.5], result: 'not_confirmed' };
+  assert.deepEqual(realCheckOf(rc), { checkedOn: '2026-11-14', pinDhhDb: 2.8, waterPct: [25.3, 28.5], result: 'not_confirmed' });
+  assert.equal(realCheckOf({ ...rc, result: 'confirmed' }), null); assert.equal(realCheckOf({ ...rc, checked_on: 'x' }), null); assert.equal(realCheckOf(null), null);
+  const [c] = checkpointsOf({ checkpoints: [{ id: 'a', rank: 1, bbox: [1, 2, 3, 4], status: 'not_confirmed', real_check: rc }] });
+  assert.equal(checkpointRealCheckLine(c), 'Real-data check 14 NOV 2026: HH at pin +2.8 dB · water in box 25 → 29 % (estimate)');
+  assert.equal(checkpointRealCheckLine({}), '');
+  assert.deepEqual(checkpointBadge('supported'), { text: 'SUPPORTED', cls: 'b-ok' });
+  assert.deepEqual(checkpointBadge('not_confirmed'), { text: 'NOT CONFIRMED', cls: 'b-err' });
+  assert.deepEqual(checkpointBadge('candidate'), { text: 'CANDIDATE', cls: 'b-cand' });
+});
+
+test('Story check-point rows come from the AOI check points, not a hard-coded list', () => {
+  const src = fs.readFileSync(path.join(root, 'nisar.js'), 'utf8');
+  assert.doesNotMatch(src, /const SITES = /);
+  assert.match(src, /const cps = checkpointsOf\(aoi\);/);
+  assert.match(src, /onclick: \(\) => goCheckpoint\(aoi\.name, c\.id\)/);
+  assert.match(src, /checkpointRealCheckLine\(c\) \|\| 'Not yet checked against real data'/);
+});
+
 test('findings panel shows an area synthesis card fed by GET /{aoi}/synthesis with clickable clusters', () => {
   const src = fs.readFileSync(path.join(root, 'nisar.js'), 'utf8');
   assert.match(src, /nodes\.push\(synthesisCard\(\)\)/);
@@ -278,4 +355,12 @@ test('decluttered panels: folds persist, outline click opens evidence only', () 
   const dash = src.slice(src.indexOf('function renderDashboard'), src.indexOf('function savedConfirm'));
   assert.ok(dash.indexOf("peakWater(s)") < dash.indexOf('synthesisCard()'), 'headline comes before the synthesis');
   assert.match(dash, /fold\('narrative', 'Full written summary'/);
+});
+
+test('selected check point label does not reuse the global .sel dropdown class', () => {
+  const src = fs.readFileSync(path.join(root, 'nisar.js'), 'utf8');
+  const css = fs.readFileSync(path.join(root, 'style.css'), 'utf8');
+  assert.doesNotMatch(src, /classList\.toggle\('sel'/);
+  assert.match(css, /\.cp-label\.cp-sel \{/);
+  assert.match(src, /\$\('cp-list'\)\.querySelector\('\[aria-pressed="true"\]'\)\?\.after\(\$\('cp-card'\)\)/);
 });

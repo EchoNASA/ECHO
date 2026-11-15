@@ -165,3 +165,77 @@ def test_same_config_different_polarization_mode_is_accepted(tmp_path, two_date_
     }))
     result = build("test_aoi", data_root=tmp_path)
     assert result.summary["dates"] == dates
+
+
+def _aoi_cfg(**extra):
+    cfg = {"bbox": (0, 0, 1, 1), "track": "001A_001", "exclude_dates": [], "dry_ref": (),
+           "display_res_m": 20, "stretch": False, "story": "test"}
+    cfg.update(extra)
+    return cfg
+
+
+def _flood_stack(tmp_path, dates, flood_idx):
+    """Land at -8 dB everywhere, plus a 10x10 patch that turns to open water (-24 dB) on flood_idx dates.
+    A tiny always-water strip keeps the Otsu threshold bimodal on every date."""
+    stack_dir = tmp_path / "test_aoi" / "stack"
+    for i, d in enumerate(dates):
+        hh = np.full((40, 40), -8.0, np.float32)
+        hh[:, :3] = -25.0
+        if i in flood_idx:
+            hh[10:20, 10:20] = -24.0
+        _write_stack(stack_dir / f"001A_001_{d.replace('-', '')}.tif", hh, np.full((40, 40), -18.0, np.float32))
+
+
+def test_change_pairs_across_mission_gap_are_flagged(tmp_path, monkeypatch):
+    import orion.nisar.config as cfg
+    monkeypatch.setitem(cfg.AOIS, "test_aoi", _aoi_cfg())
+    dates = ["2026-07-06", "2026-08-23", "2026-09-04"]  # 07-06 -> 08-23 spans the 07-27..08-10 outage
+    _flood_stack(tmp_path, dates, flood_idx={1})
+    summary = build("test_aoi", data_root=tmp_path).summary
+    first, second = summary["changes"]
+    assert first["spans_gap"] is True and "outage" in first["gap_reason"]
+    assert second["spans_gap"] is False and second["gap_reason"] is None
+    events = json.loads((tmp_path / "test_aoi" / "products" / "events.geojson").read_text())
+    by_pair = {(f["properties"]["date_a"], f["properties"]["spans_gap"]) for f in events["features"]}
+    assert ("2026-07-06", True) in by_pair
+
+
+def test_event_water_before_after_fires_flooding_and_receding(tmp_path, monkeypatch):
+    import orion.nisar.config as cfg
+    monkeypatch.setitem(cfg.AOIS, "test_aoi", _aoi_cfg())
+    dates = ["2026-09-04", "2026-09-16", "2026-09-28"]
+    _flood_stack(tmp_path, dates, flood_idx={1})
+    build("test_aoi", data_root=tmp_path)
+    events = json.loads((tmp_path / "test_aoi" / "products" / "events.geojson").read_text())
+    by_date = {f["properties"]["date_b"]: f["properties"] for f in events["features"]}
+    flood, recede = by_date["2026-09-16"], by_date["2026-09-28"]
+    assert flood["water_before_frac"] == 0.0 and flood["water_after_frac"] == 1.0
+    assert flood["explanation"]["driver"] == "flooding"
+    assert recede["explanation"]["driver"] == "water receding"
+    for props in (flood, recede):
+        expl = props["explanation"]
+        assert isinstance(expl["because"], list) and all(isinstance(b, str) for b in expl["because"])
+        assert isinstance(expl["cant_tell"], list) and all(isinstance(c, str) for c in expl["cant_tell"])
+
+
+def test_build_defaults_to_configured_analysis_dates(tmp_path, monkeypatch):
+    import orion.nisar.config as cfg
+    dates = ["2026-06-01", "2026-06-13", "2026-06-25"]
+    monkeypatch.setitem(cfg.AOIS, "test_aoi", _aoi_cfg(analysis_dates=dates[:2] + ["2026-12-31"]))
+    monkeypatch.setattr(cfg, "MANIFEST_DIR", tmp_path)
+    (tmp_path / "test_aoi.json").write_text(json.dumps({"track": "001A_001", "dates": {
+        dates[0]: {"config": "2005"}, dates[1]: {"config": "2005"}, dates[2]: {"config": "4005"}}}))
+    _flood_stack(tmp_path, dates, flood_idx=set())
+    result = build("test_aoi", data_root=tmp_path)  # would raise "incompatible cohort" over all three dates
+    assert result.summary["dates"] == dates[:2]
+    assert result.summary["provenance"]["selected_dates"] == dates[:2]
+    assert result.summary["provenance"]["omitted_dates"] == dates[2:]
+
+
+def test_gandak_config_has_analysis_cohort_of_one_config():
+    from orion.nisar.config import aoi, manifest
+    gandak = aoi("nepal_gandak")
+    assert gandak["analysis_dates"] == ["2026-07-06", "2026-08-23", "2026-09-04", "2026-09-16",
+                                        "2026-09-28", "2026-10-10"]
+    man = manifest("nepal_gandak")["dates"]
+    assert {man[d]["config"] for d in gandak["analysis_dates"]} == {"2005"}

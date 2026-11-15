@@ -22,3 +22,8 @@ into a GeoJSON file, then
 `uv run --with requests --with pillow python crop.py <geojson> <pathNumber> <lon0,lat0,lon1,lat1> <date,date,...> out.png`
 (and `diff.py <geojson> <pathNumber> <bbox> <before> <after> out.png` for a darkening map). Footprint bounds are
 approximate (taken from the granule polygon).
+
+Note (2026-11-14): the images above were made with an older crop.py/diff.py that stretched the footprint's bounding
+box over the whole PNG; the footprint actually matches the PNG's valid (non-transparent) area, so those crops are
+mis-placed by roughly 15 km. The scripts now map the 4 footprint corners onto the valid-area corners; the images
+have not been regenerated yet.

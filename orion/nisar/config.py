@@ -40,12 +40,21 @@ AOIS = {
         # docs/lanes/DATA.md) -- almost certainly excluded by the same over-conservative "different
         # polarization label = incompatible" assumption that build.py's mode check used to make, now fixed.
         # Re-included 2026-11-14.
+        # analysis_dates: the one compatible cohort (catalogue config 2005, 20 m grid, production CRID P05023)
+        # per docs/lanes/DATA.md Task 5 -- build() uses it as its default selection, since the full manifest
+        # mixes configs 2005 and 4005 and cannot be stacked. dry_ref is informational only (no code reads it);
+        # note 2026-10-22 is a config-4005 date OUTSIDE the analysis cohort, so it is not a usable in-cohort
+        # dry reference.
         "bbox": (83.80, 26.85, 84.60, 27.60), "track": "149D_075", "exclude_dates": [],
+        "analysis_dates": ["2026-07-06", "2026-08-23", "2026-09-04", "2026-09-16", "2026-09-28", "2026-10-10"],
         "dry_ref": ("2026-10-22",), "display_res_m": 40, "stretch": False,
         "story": "Record Gandak/Narayani flood; peak Sep 27, imaged Sep 28",
+        "checkpoints": [],  # filled below (GANDAK_CHECKPOINTS)
     },
     "nepal_rasuwa": {
         "bbox": (85.15, 27.90, 85.50, 28.25), "track": "098A_016", "exclude_dates": [],
+        "analysis_dates": ["2026-06-20", "2026-07-02", "2026-07-14", "2026-07-26", "2026-08-19",
+                           "2026-08-31", "2026-09-12", "2026-09-24", "2026-10-06", "2026-10-18"],
         "dry_ref": ("2026-05-27",), "display_res_m": 20, "stretch": False,
         "story": "Aug 26 rock-ice avalanche debris down the Bhote Koshi valley",
     },
@@ -73,11 +82,15 @@ AOIS = {
         "dry_ref": ("2025-11-09",), "display_res_m": 20, "stretch": True,
         "story": "Hayli Gubbi (Afar, Ethiopia) erupted Nov 23 2025, its first in ~12,000 years; "
                  "dike-driven crustal deformation",
+        # Only 4 of the 28 available dates were fetched (a representative sample); all 4 share one grid/config.
+        "analysis_dates": ["2025-11-10", "2025-11-22", "2025-12-04", "2026-10-24"],
     },
     "khumbu_glacier": {
         "bbox": (86.75, 27.90, 87.05, 28.10), "track": "048D_074", "exclude_dates": [],
         "dry_ref": ("2025-11-25",), "display_res_m": 20, "stretch": True,
         "story": "Khumbu Glacier (Everest region, Nepal) seasonal flow and melt, 2025-2026",
+        # Only 4 of the 16 available dates were fetched (a representative sample); all 4 share one grid/config.
+        "analysis_dates": ["2025-11-25", "2026-07-11", "2026-09-21", "2026-11-08"],
     },
     "crosswhite_fire": {
         # Ochoco National Forest, Oregon; real wildfire ignited 2026-07-16. Single NISAR frame (106A_024),
@@ -86,10 +99,79 @@ AOIS = {
         # per-quadrant, <0.2 dB variation) -- a real fire can't brighten an entire ~2280 km^2 frame evenly;
         # this is a radiometric calibration anomaly on that one pass, not real backscatter change.
         "bbox": (-120.60, 44.50, -119.90, 45.15), "track": "106A_024", "exclude_dates": ["2026-09-13"],
+        "analysis_dates": ["2026-06-21", "2026-07-03", "2026-07-15", "2026-07-27", "2026-08-20",
+                           "2026-09-01", "2026-09-25", "2026-10-07", "2026-10-19"],
         "dry_ref": ("2026-06-21",), "display_res_m": 20, "stretch": True,
         "story": "Crosswhite Fire (Ochoco NF, Oregon) ignited Jul 16 2026; real forest biomass loss",
     },
 }
+
+
+# Flood check points for nepal_gandak: places where the NISAR preview images and Sentinel-2 suggested new water
+# around the Sep 27 2026 peak. The "evidence" numbers are rough estimates from browse previews / optical MNDWI.
+# "real_check" records one later check against the real 20 m GCOV stack and the app's own water layer
+# (2026-11-14): HH at the pin on 2026-09-04 vs 2026-09-28, and the water share of the box on the same dates.
+# status: "supported" = pin HH dropped >= CHECK_DROP_DB and box water share rose; "not_confirmed" otherwise.
+# Single-pixel values carry ~1-2 dB speckle; the water layer used was built before the 2026-11-14 code fixes.
+_CP_SOURCE = ("NISAR GCOV browse previews (track 149D) + Sentinel-2 L2A MNDWI; "
+              "checked against the real GCOV stack on 2026-11-14")
+CHECK_DROP_DB = 3.0
+_CP_CHECK = {
+    "water_dates": ["2026-09-04", "2026-09-28"],
+    "change_pair": ["2026-09-16", "2026-09-28"],
+    "recovery_date": "2026-10-10",
+    "expect": "HH about 4–6 dB lower on 2026-09-28 than 2026-09-04, back up on 2026-10-10 "
+              "(rough estimate from preview images)",
+}
+
+
+def _real_check(pin_dhh_db, water_pct_before, water_pct_after):
+    ok = pin_dhh_db <= -CHECK_DROP_DB and water_pct_after > water_pct_before
+    return {
+        "checked_on": "2026-11-14", "pin_dhh_db": pin_dhh_db,
+        "water_pct": [water_pct_before, water_pct_after], "result": "supported" if ok else "not_confirmed",
+    }
+
+
+def _checkpoint(cp_id, rank, name, country, bbox, point, dark_km2, drop_pct, s2_before_km2, s2_after_km2,
+                after_clear_pct, note, real_check):
+    return {
+        "id": cp_id, "rank": rank, "name": name, "country": country, "bbox": list(bbox), "point": list(point),
+        "status": real_check["result"], "source": _CP_SOURCE, "real_check": real_check,
+        "evidence": {
+            "nisar_dark_km2": dark_km2, "nisar_drop_pct": drop_pct,
+            "s2_before": {"date": "2026-09-21", "water_km2": s2_before_km2},
+            "s2_after": {"date": "2026-10-01", "water_km2": s2_after_km2},
+            "s2_after_clear_pct": after_clear_pct, "note": note,
+        },
+        "check": {k: (list(v) if isinstance(v, list) else v) for k, v in _CP_CHECK.items()},
+    }
+
+
+GANDAK_CHECKPOINTS = [
+    _checkpoint("gandak-cp1", 1, "Below Valmikinagar barrage (Madanpur/Sidhaw)", "India (Bihar)",
+                [83.92, 27.16, 84.00, 27.24], [83.969, 27.233], 18.2, 53, 8.6, 18.7, 68,
+                "Best optical confirmation", _real_check(2.8, 25.3, 28.5)),
+    _checkpoint("gandak-cp2", 2, "Gandak west of Piprasi", "India (Bihar)",
+                [83.97, 27.075, 84.05, 27.155], [83.987, 27.143], 37.3, 38, 1.7, 5.0, 38,
+                "Strong radar darkening; partly cloudy after-scene", _real_check(-1.8, 7.2, 10.8)),
+    _checkpoint("gandak-cp3", 3, "Gandak near Jogapatti", "India (Bihar)",
+                [84.20, 26.85, 84.28, 26.93], [84.250, 26.907], 43.8, 52, 1.3, 5.6, 24,
+                "Strongest radar signal; cloudy after-scene", _real_check(-5.0, 9.3, 39.8)),
+    _checkpoint("gandak-cp4", 4, "Gandak near Madhubani (Bagaha)", "India (Bihar)",
+                [84.08, 26.995, 84.16, 27.075], [84.133, 27.008], 30.4, 44, 2.6, 6.0, 16,
+                "Weak optical confirmation (mostly cloud)", _real_check(-5.1, 18.5, 31.4)),
+    _checkpoint("gandak-cp5", 5, "East-bank fields south of Bagaha", "India (Bihar)",
+                [84.17, 26.945, 84.25, 27.025], [84.176, 27.008], 35.6, 39, 0.9, 4.7, 34,
+                "Optical confirmation uncertain (haze)", _real_check(-6.3, 2.1, 12.7)),
+]
+AOIS["nepal_gandak"]["checkpoints"] = GANDAK_CHECKPOINTS
+
+
+def checkpoints(name: str) -> list:
+    """Flood check points configured for an AOI ([] for unknown AOIs or none), as fresh copies."""
+    import copy
+    return copy.deepcopy(AOIS.get(name, {}).get("checkpoints", []))
 
 
 def aoi(name: str) -> dict:

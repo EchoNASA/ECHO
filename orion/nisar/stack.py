@@ -14,9 +14,10 @@ import rasterio
 
 from orion.config import TILE_PX
 from orion.ingest.sar import despeckle, to_db
+from orion.nisar.config import SPECKLE_PX
 
 
-def write_date(granule, out_dir, speckle_px=5):
+def write_date(granule, out_dir, speckle_px=SPECKLE_PX):
     """granule.data holds LINEAR power (hh, hv), NaN = invalid (from reader.read_gcov). Writes
     out_dir/<track>_<YYYYMMDD>.tif, 2 bands "hh","hv", float32 dB, NaN nodata. Returns the path.
 
