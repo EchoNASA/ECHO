@@ -281,3 +281,53 @@ def test_burn_counts_only_forest_when_worldcover_exists(tmp_path, two_date_stack
     result = build("test_aoi", data_root=tmp_path)
     px_km2 = 20 * 20 / 1e6
     assert result.summary["burn_km2"][dates[1]] == pytest.approx(24 * 12 * px_km2)
+
+
+def test_melt_layer_flags_wet_snow_only_on_snow_ice(tmp_path, two_date_stack):
+    """HH falls 5 dB everywhere after the dry-snow reference pass; only the half mapped as snow/ice counts as
+    wet snow, and the reference pass itself never gets a melt layer."""
+    import orion.nisar.config as cfg
+    dates, paths = two_date_stack
+    cfg.AOIS["test_aoi"]["melt_ref"] = [dates[0]]
+    with rasterio.open(paths[1]) as r:
+        profile, hh, hv = r.profile, r.read(1), r.read(2)
+    with rasterio.open(paths[1], "w", **profile) as dst:
+        dst.write(np.stack([hh - 5.0, hv]))
+    codes = np.full((24, 24), 60, np.uint8)
+    codes[:12, :] = 70
+    _write_worldcover(tmp_path, paths[0], codes)
+    result = build("test_aoi", data_root=tmp_path)
+    px_km2 = 20 * 20 / 1e6
+    assert result.summary["melt_km2"] == {dates[1]: pytest.approx(12 * 24 * px_km2)}
+    assert result.summary["provenance"]["melt_ref"] == [dates[0]]
+    assert (result.out_dir / f"melt_{dates[1]}.tif").exists() and not (result.out_dir / f"melt_{dates[0]}.tif").exists()
+
+
+def test_store_min_event_size_keeps_counts_but_drops_small_regions(tmp_path, two_date_stack):
+    import orion.nisar.config as cfg
+    dates, paths = two_date_stack
+    with rasterio.open(paths[1]) as r:
+        profile, hh, hv = r.profile, r.read(1), r.read(2)
+    with rasterio.open(paths[1], "w", **profile) as dst:
+        dst.write(np.stack([hh + 5.0, hv]))
+    full = build("test_aoi", data_root=tmp_path).summary
+    assert full["n_events"] >= 1 and "events_stored_min_km2" not in full
+    cfg.AOIS["test_aoi"]["store_min_event_km2"] = 10.0  # bigger than the whole 24x24 test scene
+    result = build("test_aoi", data_root=tmp_path)
+    stored = json.loads((result.out_dir / "events.geojson").read_text())["features"]
+    assert stored == [] and result.summary["n_events"] == full["n_events"]
+    assert result.summary["events_stored_min_km2"] == 10.0 and result.summary["driver_km2"] == full["driver_km2"]
+
+
+def test_simplified_outline_drops_pixel_staircase_at_high_latitude():
+    """A 20 m pixel staircase at 64°N: one-pixel simplification removes most vertices, keeps the area within 5%."""
+    import math
+    from shapely.geometry import Polygon, shape
+    from orion.nisar.build import _simplified
+    dy, dx = 20 / 111_320, 20 / (111_320 * math.cos(math.radians(64)))
+    pts = [(-16.0 + i * dx, 64.0 + i * dy) for i in range(40)]
+    ring = [p for i, (x, y) in enumerate(pts) for p in ((x, y), (x + dx, y))] + [(-16.0 + 40 * dx, 64.0), (-16.0, 64.0)]
+    poly = Polygon(ring)
+    out = shape(_simplified({"type": "Polygon", "coordinates": [list(poly.exterior.coords)]}, 20))
+    assert len(out.exterior.coords) < len(poly.exterior.coords) / 4
+    assert abs(out.area - poly.area) / poly.area < 0.05

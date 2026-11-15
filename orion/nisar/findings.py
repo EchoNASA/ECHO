@@ -67,6 +67,11 @@ def findings(summary: dict) -> list:
             out.append(f"Flooded vegetation (standing water under tree/crop canopy, detected by HH rising while "
                         f"HV stays flat) peaked on {peak_date} at {peak:.2f} km²{ref_note}.")
 
+    melt = summary.get("melt_km2") or {}
+    if melt and max(melt.values()) > 0:
+        peak_date = max(melt, key=melt.get)
+        out.append(f"Wet snow (meltwater in the snowpack, HH >= 3 dB below dry winter snow) peaked at about "
+                   f"{melt[peak_date]:.1f} km² on {peak_date} (estimate); refrozen snow returns to the dry level.")
     burn = summary.get("burn_km2") or {}
     if burn:
         peak_date = max(burn, key=burn.get)

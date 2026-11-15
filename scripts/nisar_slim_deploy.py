@@ -3,7 +3,7 @@
 
   PYTHONPATH=. uv run python scripts/nisar_slim_deploy.py data/nisar data/deploy/nisar
 
-- stack/*.tif (float32 dB, the bulk): resampled to 20 m (the app's display resolution) and written as
+- stack/*.tif (float32 dB, the bulk): resampled to 20 m (40 m for the two large-area places) and written as
   deflate + floating-point-predictor COGs. Summaries, events and check points were computed at full resolution
   beforehand and are copied unchanged; only live spot charts / region timelines read the 20 m stack.
 - products/*.tif (uint8 masks, stored uncompressed): same pixels, deflate COGs.
@@ -20,12 +20,15 @@ import rasterio
 from rasterio.enums import Resampling
 
 TARGET_RES_M = 20.0
+# Large-area places (70-90 km scenes, 25-28 passes) at 40 m in the deploy copy so the bundle stays well under
+# R2's 10 GB free tier; the full-resolution data stays on the processing machine.
+DEPLOY_RES_M = {"lake_poopo": 40.0, "vatnajokull": 40.0}
 SKIP = ("_scratch", "_tmp")
 
 
-def cog(src: Path, dst: Path, resample: bool):
+def cog(src: Path, dst: Path, resample: bool, target_m: float = TARGET_RES_M):
     with rasterio.open(src) as r:
-        f = max(1, round(TARGET_RES_M / abs(r.res[0]))) if resample else 1
+        f = max(1, round(target_m / abs(r.res[0]))) if resample else 1
         h, w = -(-r.height // f), -(-r.width // f)
         data = r.read(out_shape=(r.count, h, w), resampling=Resampling.average)
         prof = r.profile.copy()
@@ -57,7 +60,7 @@ def main(src_root, dst_root):
         dst.parent.mkdir(parents=True, exist_ok=True)
         in_stack, in_products = rel.parts[1:2] == ("stack",), rel.parts[1:2] == ("products",)
         if path.suffix == ".tif" and len(rel.parts) == 3 and (in_stack or in_products):
-            cog(path, dst, resample=in_stack)
+            cog(path, dst, resample=in_stack, target_m=DEPLOY_RES_M.get(rel.parts[0], TARGET_RES_M))
         else:
             shutil.copy2(path, dst)
     subprocess.run([sys.executable, str(Path(__file__).parent / "nisar_make_real_bundle.py"),

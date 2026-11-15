@@ -7,7 +7,7 @@
   * kind picks the headline metric: flood -> open water, fire -> forest HV drop (possible burn scar), else change. */
 export const PLACES = {
   nepal_gandak: {
-    kind: 'flood', label: 'Monsoon flood', color: '#5E81AC', title: 'The river that leaves its banks',
+    kind: 'flood', label: 'Monsoon flood', color: '#5E81AC', continent: 'Asia', title: 'The river that leaves its banks',
     place: 'Gandak / Narayani river · Nepal–India border', event: '2026-09-27',
     why: 'The Gandak (called the Narayani in Nepal) leaves the Himalaya at the Valmikinagar barrage on the Nepal–India border and spreads across the Terai and the Bihar plain: some of the most flood-prone farmland in South Asia. Floods come with the monsoon, which is exactly when cloud hides the ground from optical satellites for weeks at a time.',
     radar: 'Calm flood water acts like a mirror and sends NISAR’s pulse away from the satellite, so new water turns dark in HH. Where water stands under crops and trees, the pulse bounces off the water and then the stems straight back, so HH gets brighter while HV stays flat: flooded vegetation, a flood that cameras miss even on clear days.',
@@ -18,8 +18,20 @@ export const PLACES = {
     ],
     next: 'Every monsoon flood on the Terai mapped through cloud within days of each pass, for relief, crop-loss insurance and planning when fields can be replanted.',
   },
+  lake_poopo: {
+    kind: 'drying', label: 'Drying lake', color: '#EBCB8B', continent: 'South America', title: 'A lake that turns to salt',
+    place: 'Lake Poopó · Altiplano, Bolivia', event: null,
+    why: 'Lake Poopó is Bolivia’s second-largest lake: a vast, very shallow saline lake on the Altiplano at about 3,700 m, fed mainly by the Desaguadero river from Lake Titicaca. It dried out almost completely in December 2015, and the Uru-Murato fishing communities that depended on it lost their livelihood. Drought, warming and river water taken for farming and mining all play a part.',
+    radar: 'A surprise in the data: on windy passes, waves on this very shallow lake scatter NISAR’s pulse back, so the lake shows up bright; on calm passes it is dark. The dry salt crust left behind is dark as well. So the radar cannot count the water here, but you can watch the bright, windswept lake of November vanish by October. The lake’s area comes from Sentinel-2 (a different satellite), and every check point is tested against it.',
+    cantSee: [
+      'Water depth or volume: the lake is only centimetres to a few metres deep, far below what backscatter can measure.',
+      'Wet versus dry salt crust everywhere: very smooth crust can look like water to radar.',
+      'Why the lake shrank: drought, evaporation and water taken upstream all lower it the same way.',
+    ],
+    next: 'A 12-day water map of every shallow lake on the Altiplano, through the cloudy wet season, so water managers and fishing communities see a lake failing months before it is gone.',
+  },
   nepal_rasuwa: {
-    kind: 'mountain', label: 'Mountain hazard', color: '#B48EAD', title: 'A valley where the mountain moves',
+    kind: 'mountain', label: 'Mountain hazard', color: '#B48EAD', continent: 'Asia', title: 'A valley where the mountain moves',
     place: 'Bhote Koshi / Trishuli valley · Rasuwa, Nepal', event: '2026-08-26',
     why: 'Rasuwa, north of Kathmandu, is where the Bhote Koshi cuts through the Himalaya from Tibet toward the Trishuli: a trade route over the Rasuwagadhi border crossing and a string of hydropower projects. Its slopes are so steep that rock-ice avalanches, landslides and debris flows can reach the river within minutes.',
     radar: 'Fresh debris and scoured ground change how rough the surface is, so the echo changes. But steep slopes facing away from the satellite get no radar at all (radar shadow) and look as dark as water. The app screens those out using the terrain: in this valley most of the “water” the radar first reported was really shadow.',
@@ -31,7 +43,7 @@ export const PLACES = {
     next: 'Landslide-dammed lakes and debris flows flagged after every pass whatever the monsoon cloud, and interferometry watching for the slow creep that comes before a slope fails.',
   },
   crosswhite_fire: {
-    kind: 'fire', label: 'Wildfire', color: '#BF616A', title: 'A forest that lost its branches',
+    kind: 'fire', label: 'Wildfire', color: '#BF616A', continent: 'North America', title: 'A forest that lost its branches',
     place: 'Ochoco National Forest · central Oregon, USA', event: '2026-07-16',
     why: 'The Ochoco National Forest is a dry mix of pine forest and grassland where summer fire is part of the landscape. While a fire burns, smoke blinds optical satellites; afterwards, managers need to know where the forest canopy actually went.',
     radar: 'NISAR’s L-band waves are about 24 cm long, long enough to pass leaves and scatter around branches and trunks. That scattering is what makes forest bright in the cross-polarised (HV) channel. When fire strips branches, HV drops. Smoke is invisible to radar.',
@@ -43,7 +55,7 @@ export const PLACES = {
     next: 'Forest biomass tracked through the years after the fire, showing where it grows back and where it does not. Measuring biomass is one of NISAR’s core goals.',
   },
   haylibubbi_volcano: {
-    kind: 'volcano', label: 'Volcanic eruption', color: '#D08770', title: 'A volcano wakes after 12,000 years',
+    kind: 'volcano', label: 'Volcanic eruption', color: '#D08770', continent: 'Africa', title: 'A volcano wakes after 12,000 years',
     place: 'Hayli Gubbi · Afar Rift, Ethiopia', event: '2025-11-23',
     why: 'Hayli Gubbi is a shield volcano in Ethiopia’s Afar Rift, where the African continent is slowly pulling apart. It had no known eruption in the last ~12,000 years until 23 November 2025, when it sent an ash plume about 14 km high that drifted over the Red Sea toward Yemen, Oman, India and Pakistan and disrupted flights.',
     radar: 'NISAR passed on 22 November, the day before the eruption, and again on 4 December. Fresh ash and new lava change how rough the surface is, so the echo changes. The deeper signal, the ground swelling as magma pushed in, lives in the phase of the radar wave, which this app does not process.',
@@ -55,15 +67,27 @@ export const PLACES = {
     ],
     next: 'L-band interferometry stays coherent over desert and lava, so NISAR can measure centimetre-scale swelling from new magma every 12 days: an early-warning signal for remote volcanoes that nobody monitors on the ground.',
   },
+  vatnajokull: {
+    kind: 'melt', label: 'Melting ice', color: '#5BC0EB', continent: 'Europe', title: 'An ice cap melting, pass by pass',
+    place: 'Southern Vatnajökull · Iceland', event: null,
+    why: 'Vatnajökull is Iceland’s largest ice cap. Its southern outlet glaciers, Skeiðarárjökull and Breiðamerkurjökull, flow down to the coastal plain; Breiðamerkurjökull calves icebergs into the Jökulsárlón lagoon. Like most of Iceland’s glaciers it is losing mass, and every summer the melt climbs higher up the ice.',
+    radar: 'Dry winter snow is almost transparent to L-band, so the ice cap looks bright. When snow starts to melt, liquid water in it absorbs the pulse and the snow turns dark. NISAR passes here in the evening, after a day of melting, so the wet snow is still wet. The app marks snow and ice that is at least 3 dB darker than its own dry winter self: the melt zone.',
+    cantSee: [
+      'How much ice was lost: wet snow shows where it is melting on each pass, not the thinning. That needs elevation change or interferometry.',
+      'Melt between passes: a warm spell between two passes 12 days apart can come and go unseen.',
+      'Rain on snow: winter rain also wets the snowpack and looks like melt.',
+    ],
+    next: 'A melt map of every glacier and ice sheet on Earth twice every 12 days, in sun or cloud, feeding sea-level and water-supply models with when and where melt really happens.',
+  },
   khumbu_glacier: {
-    kind: 'ice', label: 'Glacier', color: '#8FBCBB', title: 'Ice below the highest mountain',
+    kind: 'ice', label: 'Glacier', color: '#8FBCBB', continent: 'Asia', title: 'Ice below the highest mountain',
     place: 'Khumbu Glacier · Everest region, Nepal', event: null,
     why: 'The Khumbu Glacier flows from the Western Cwm below Everest, down the Khumbu Icefall and past Everest Base Camp; its lower tongue is buried under rock debris. Its meltwater feeds the Dudh Koshi, and like most Himalayan glaciers it is thinning.',
     radar: 'Dry snow is nearly transparent at L-band, while wet snow absorbs the pulse and turns dark. So the radar can tell when and where snow starts to melt, and debris and bare ice each have their own roughness. The scene runs from about 3,600 m up to Everest’s summit.',
     cantSee: [
       'How fast the ice moves. That needs feature tracking or interferometry between passes.',
       'Ice thickness and volume loss.',
-      'A full seasonal cycle: only 4 of 16 available passes were processed, so the timing of melt is approximate.',
+      'A clean melt signal: the 4 passes come from three different processing versions (an early experimental one, then two newer ones), so part of any change is calibration, not ice. Vatnajökull, with 28 passes from one version, shows what melt looks like.',
     ],
     next: 'A melt-onset map every 12 days for every Himalayan glacier, plus ice-flow speed from tracking features between passes. Both feed water-supply forecasts for the people downstream.',
   },
@@ -100,7 +124,7 @@ export const LIMITS_ALL = [
   { t: 'Causes are hypotheses', d: 'Driver labels come from physical rules (which channel changed, on what land cover), not from ground truth. Many regions stay “uncertain” on purpose.' },
   { t: 'Areas are estimates', d: 'Thresholds are refit for each pass, and speckle makes small regions noisy. Regions under 0.5 km² are hidden by default.' },
   { t: 'No phase, no motion', d: 'Ground swelling, glacier speed and slope creep need interferometry. This app reads backscatter only.' },
-  { t: 'A sample of the season', d: 'The volcano and glacier use 4 passes each; the other places use 6–10.' },
+  { t: 'A sample of the season', d: 'Hayli Gubbi and Khumbu use 4 passes each; Vatnajökull and Lake Poopó use 25–28, the other places 6–10.' },
 ];
 
 export const SOURCES = [

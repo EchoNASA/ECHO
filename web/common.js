@@ -98,6 +98,15 @@ export function headlineChange(summary, event) {
 export function storyPair(summary, event, kind) {
   const dates = [...new Set((summary?.dates || []).filter(validDate))].sort();
   if (dates.length < 2) return null;
+  if (kind === 'drying') { // first vs last pass; with radar water usable, the pass with the least open water
+    if (summary?.water_rules === false) return [dates[0], dates.at(-1)];
+    const low = Object.entries(summary?.water_km2 || {}).filter(([d, v]) => validDate(d) && isNum(v)).sort((x, y) => x[1] - y[1])[0];
+    if (low && low[0] > dates[0]) return [dates[0], low[0]];
+  }
+  if (kind === 'melt') { // last dry-winter reference pass vs the pass with the most wet snow
+    const peak = peakOf(summary?.melt_km2), ref = (summary?.provenance?.melt_ref || []).filter(validDate).sort().at(-1);
+    if (peak && ref && ref < peak.date) return [ref, peak.date];
+  }
   const i = validDate(event) ? dates.findIndex(d => d >= event) : -1;
   if (i > 0) {
     const burn = kind === 'fire' ? peakOf(summary?.burn_km2) : null;
@@ -335,7 +344,8 @@ export function checkpointOpticalLine(item) {
   if (!o || !isNum(o.changed_pct)) return '';
   const tail = isNum(o.clear_pct) && o.clear_pct < 90 ? ` · ${pct(o.clear_pct)} cloud-free` : '';
   if (k === 'burn') return `Sentinel-2 dNBR: ${pct(o.changed_pct)} burned${isNum(o.moderate_pct) ? `, ${pct(o.moderate_pct)} moderate or worse` : ''}${isNum(o.median) ? ` (median ${o.median.toFixed(2)})` : ''}${tail}`;
-  if (k === 'flood') return `Sentinel-2 water ${pct(o.index_before)} → ${pct(o.index_after)} of the box${tail}`;
+  if (k === 'flood' || k === 'drying') return `Sentinel-2 water ${pct(o.index_before)} → ${pct(o.index_after)} of the box${tail}`;
+  if (k === 'melt') return `Sentinel-2 surface ${pct(o.changed_pct)} darker by ≥25% (brightness ${o.index_before?.toFixed(2)} → ${o.index_after?.toFixed(2)})${tail}`;
   if (k === 'snow') return `Sentinel-2 snow ${pct(o.index_before)} → ${pct(o.index_after)} of the box${tail}`;
   if (k === 'debris') return `Sentinel-2 vegetation (NDVI) ${o.index_before.toFixed(2)} → ${o.index_after.toFixed(2)} · green cover lost on ${pct(o.changed_pct)}${tail}`;
   if (k === 'eruption') return `Sentinel-2 surface contrast ${o.contrast_before?.toFixed(2)} → ${o.contrast_after?.toFixed(2)} · ${pct(o.changed_pct)} changed by ≥25%${tail}`;

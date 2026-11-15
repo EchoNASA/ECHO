@@ -164,6 +164,15 @@ test('story pair brackets the event, fire ends at peak HV drop, else largest win
   assert.equal(g.uncertain, 10); assert.equal(g.total, 20);
 });
 
+test('story pair for a drying lake (first vs least water) and a melt season (winter ref vs peak wet snow)', async () => {
+  const { storyPair } = await helpers();
+  const dates = ['2025-11-06', '2026-03-06', '2026-07-16', '2026-10-20'];
+  assert.deepEqual(storyPair({ dates, water_km2: { '2025-11-06': 120, '2026-03-06': 90, '2026-07-16': 0.5, '2026-10-20': 2 } }, null, 'drying'), ['2025-11-06', '2026-07-16']);
+  assert.deepEqual(storyPair({ dates, melt_km2: { '2026-03-06': 1, '2026-07-16': 300, '2026-10-20': 20 }, provenance: { melt_ref: ['2025-11-06'] } }, null, 'melt'), ['2025-11-06', '2026-07-16']);
+  assert.deepEqual(storyPair({ dates, changes: [] }, null, 'melt'), ['2025-11-06', '2026-10-20']); // no melt data: falls back
+  assert.deepEqual(storyPair({ dates, water_rules: false, water_km2: { '2026-07-16': 0.5 } }, null, 'drying'), ['2025-11-06', '2026-10-20']);
+});
+
 test('regions are ordered by area with stable ids; uncertain stays uncertain', async () => {
   const { regionList, driverOf } = await helpers();
   const fc = { features: [

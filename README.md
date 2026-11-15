@@ -1,7 +1,7 @@
 # ECHO · Dancing with the SARs (NASA Space Apps 2026)
 
 An open-source, interactive app that uses **NISAR** L-band radar (NASA–ISRO) to show how Earth's surface changes
-over a season, in five real places, through cloud, smoke and night:
+over a season, in seven real places on five continents, through cloud, smoke and night:
 
 | # | Place | What changed | NISAR passes |
 |---|---|---|---|
@@ -10,14 +10,16 @@ over a season, in five real places, through cloud, smoke and night:
 | 3 | Crosswhite Fire, Oregon, USA | Forest canopy loss after a wildfire (HV drop) | 10 (9 analysed) |
 | 4 | Hayli Gubbi, Ethiopia | Surface change across the Nov 2025 eruption | 4 |
 | 5 | Khumbu Glacier, Nepal | Seasonal snow and ice change below Everest | 4 |
+| 6 | Lake Poopó, Bolivia | A shallow Altiplano lake shrinking through 2026 (open water lost) | 25 |
+| 7 | Southern Vatnajökull, Iceland | The melt season on Iceland's largest ice cap (wet-snow layer) | 28 |
 
 Challenge: [Dancing with the SARs](https://www.spaceappschallenge.org/2026/challenges/dancing-with-the-sars/).
 
 ## What's in the app
 
 - **Dance tab**: a map that plays every pass in order (HH, HV, water mask, flooded vegetation, possible burn scar,
-  change, per-pixel "Dance Card" moves), a side-by-side compare of two dates, change regions with a proposed driver
-  and its evidence, a click-anywhere brightness time series (CSV download), and a **3D terrain view** for all five
+  wet snow (melt), change, per-pixel "Dance Card" moves), a side-by-side compare of two dates, change regions with a proposed driver
+  and its evidence, a click-anywhere brightness time series (CSV download), and a **3D terrain view** for all seven
   places (bare-earth FABDEM), with 3D water surfaces and measured tree heights in Gandak, Rasuwa and Crosswhite.
 - **Story tab**: how radar sees change (six physical rules, each linked to a layer); one chapter per place, with a
   real before/after swipe, the season's numbers, proposed natural and human drivers, the full-season synthesis, and

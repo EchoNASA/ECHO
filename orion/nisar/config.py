@@ -94,6 +94,39 @@ AOIS = {
         # Only 4 of the 16 available dates were fetched (a representative sample); all 4 share one grid/config.
         "analysis_dates": ["2025-11-25", "2026-07-11", "2026-09-21", "2026-11-08"],
     },
+    "lake_poopo": {
+        "store_min_event_km2": 0.25,  # store regions >= 25 ha (counts and totals still include all)
+        # Altiplano, Bolivia. Track 118A frame 168, one cohort (config 2005, CRID P05023); 2026-11-01 is P05036 and
+        # left out like Gandak/Rasuwa's newer-baseline passes.
+        "bbox": (-67.35, -19.20, -66.75, -18.40), "track": "118A_168", "exclude_dates": [],
+        "analysis_dates": ["2025-11-06", "2025-12-12", "2025-12-24", "2026-01-05", "2026-01-17", "2026-01-29",
+                          "2026-02-10", "2026-02-22", "2026-03-06", "2026-03-18", "2026-04-11", "2026-04-23",
+                          "2026-05-05", "2026-05-17", "2026-05-29", "2026-06-10", "2026-06-22", "2026-07-04",
+                          "2026-07-16", "2026-08-21", "2026-09-02", "2026-09-14", "2026-09-26", "2026-10-08",
+                          "2026-10-20"],
+        "dry_ref": ("2026-10-20",), "display_res_m": 20, "stretch": True,
+        # Wind-roughened shallow water is radar-BRIGHT on windy passes and dark on calm ones, and dry salt crust is
+        # radar-dark too, so the dark = water rule fails here; lake area comes from Sentinel-2 (optical_water.json).
+        "water_rules": False, "water_rules_why": "wind-roughened shallow water is radar-bright on windy passes and "
+                                                  "dark on calm ones, and dry salt crust is radar-dark too",
+        "story": "Lake Poopó (Bolivia), the country's second-largest lake, shrinking pass by pass through 2026",
+    },
+    "vatnajokull": {
+        "store_min_event_km2": 0.25,  # store regions >= 25 ha (counts and totals still include all)
+        # Southern Vatnajökull, Iceland (Skeiðarárjökull, Breiðamerkurjökull, Jökulsárlón). Track 053D frame 056,
+        # evening passes (~21:07 UTC), one cohort (config 4005 resampled to 20 m, CRID P05023); 2026-10-27 is P05036.
+        "bbox": (-17.45, 63.85, -16.05, 64.30), "track": "053D_056", "exclude_dates": [],
+        "analysis_dates": ["2025-11-01", "2025-11-13", "2025-11-25", "2025-12-07", "2025-12-19", "2025-12-31",
+                          "2026-01-12", "2026-01-24", "2026-02-05", "2026-02-17", "2026-03-01", "2026-03-25",
+                          "2026-04-06", "2026-04-18", "2026-04-30", "2026-05-12", "2026-05-24", "2026-06-05",
+                          "2026-06-17", "2026-06-29", "2026-07-11", "2026-07-23", "2026-08-16", "2026-08-28",
+                          "2026-09-09", "2026-09-21", "2026-10-03", "2026-10-15"],
+        "dry_ref": ("2026-01-24",), "display_res_m": 20, "stretch": True,
+        "water_rules": False, "water_rules_why": "wet snow is radar-dark (shown in the wet-snow layer instead)",
+        # dry winter snow reference for the wet-snow (melt) layer
+        "melt_ref": ["2025-12-19", "2025-12-31", "2026-01-12", "2026-01-24", "2026-02-05"],
+        "story": "Southern Vatnajökull (Iceland): the melt season on Iceland's largest ice cap, pass by pass",
+    },
     "crosswhite_fire": {
         "water_rules": False, "water_rules_why": "dry grassland and shadow are radar-dark",
         # Ochoco National Forest, Oregon; real wildfire ignited 2026-07-16. Single NISAR frame (106A_024),
@@ -215,6 +248,7 @@ BLOCK_PX = 2048
 MIN_OBS_MOVE = 6
 STEADY_AMP_DB = 2.0
 STEP_DB = 3.0
+SNOW_ICE_CLASS = 70  # ESA WorldCover 'snow and ice' (wet-snow / melt layer)
 STEP_NOISE_RATIO = 2.0
 MIN_SEG = 3
 CYCLE_DB = 3.0

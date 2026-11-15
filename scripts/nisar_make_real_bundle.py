@@ -48,9 +48,24 @@ LIMITATIONS = {
     "khumbu_glacier": [
         "Only 4 of 16 available dates on track 048D_074 were fetched; too sparse (<6 obs) for Dance Card "
         "time-series classification.",
+        "The 4 passes come from three processing versions (2025-11-25 experimental X05009; 2026-07-11 and "
+        "2026-09-21 P05023; 2026-11-08 P05036), so part of any change between them can be calibration rather than "
+        "ice: on snow and ice HH is +1.5 dB brighter in July than in November, the opposite of a melt signal.",
         "Glacier flow speed needs feature tracking or interferometry between passes; backscatter (GCOV) shows "
         "where the surface changed (wet snow, melt, debris), not how fast the ice moved.",
         "Wet snow is radar-dark like water, so the open-water layer is not used for this area.",
+    ],
+    "lake_poopo": [
+        "2026-11-01 uses a newer processing baseline (CRID P05036 vs the cohort's P05023) and was left out, same "
+        "caution as Gandak and Rasuwa.",
+        "A dry salt crust is very smooth and can be radar-dark like water, so near the shore the water mask may "
+        "count dry lake bed as water; the Sentinel-2 check points test this.",
+    ],
+    "vatnajokull": [
+        "2026-10-27 uses a newer processing baseline (CRID P05036 vs the cohort's P05023) and was left out.",
+        "Raw 10 m products averaged to 20 m (linear power) before despeckling, like the other areas' 20 m cohorts.",
+        "The wet-snow layer shows where snow is melting on each evening pass, not how much ice was lost; ice "
+        "thinning needs elevation change or interferometry.",
     ],
     "crosswhite_fire": [
         "2026-09-13 was excluded: HH/HV both jumped +2-3 dB nearly uniformly across the whole ~2280 km^2 "
@@ -154,6 +169,15 @@ def build_aoi_entry(aoi_name: str, root: Path, bundle_root: Path):
             assets.append({"layer": "burn", "date": d, "path": fp.relative_to(bundle_root).as_posix(),
                             "band": 1, "kind": "categorical", "encoding": "category_uint8", "nodata": 255, **meta})
 
+    melt_dates = []
+    for d in analysis_dates:
+        fp = products_dir / f"melt_{d}.tif"
+        if fp.exists():
+            melt_dates.append(d)
+            meta = _raster_meta(fp)
+            assets.append({"layer": "melt", "date": d, "path": fp.relative_to(bundle_root).as_posix(),
+                            "band": 1, "kind": "categorical", "encoding": "category_uint8", "nodata": 255, **meta})
+
     avail_layers = {
         "hh": {"per_date": True, "dates": raw_dates, "reason": None},
         "hv": {"per_date": True, "dates": raw_dates, "reason": None},
@@ -164,6 +188,9 @@ def build_aoi_entry(aoi_name: str, root: Path, bundle_root: Path):
                                                 "detection needs land cover to tell flooded canopy from open water"},
         "burn": {"per_date": True, "dates": burn_dates,
                  "reason": None if burn_dates else "no compatible analysis cohort built yet"},
+        "melt": {"per_date": True, "dates": melt_dates,
+                 "reason": None if melt_dates else "wet-snow layer is only built for glacier areas with a dry-winter "
+                                                   "reference (melt_ref in config)"},
     }
     change_pair = _latest_change_pair(products_dir)
     for layer, fname, nodata in (("change", "change.tif", 255), ("moves", "moves.tif", 0)):
@@ -209,7 +236,8 @@ def build_aoi_entry(aoi_name: str, root: Path, bundle_root: Path):
 # is complete: the R2 loader downloads exactly the registered files.
 SERVED_DIRS = ("terrain", "context", "products/water3d", "products/veg3d", "products/checkpoints",
                "products/fire_compare")
-SERVED_FILES = ("products/checkpoints.json", "products/fire_compare.json", "products/cband_compare.json")
+SERVED_FILES = ("products/checkpoints.json", "products/fire_compare.json", "products/cband_compare.json",
+                "products/optical_water.json")
 
 
 def served_extras(aoi_dir: Path, bundle_root: Path):
@@ -232,7 +260,8 @@ def make_real_bundle(output_root, data_root_override=None):
     root = (Path(data_root_override) if data_root_override else data_root()).resolve()
 
     aois = []
-    for aoi_name in ("nepal_gandak", "nepal_rasuwa", "haylibubbi_volcano", "khumbu_glacier", "crosswhite_fire"):
+    for aoi_name in ("nepal_gandak", "nepal_rasuwa", "haylibubbi_volcano", "khumbu_glacier", "crosswhite_fire",
+                     "lake_poopo", "vatnajokull"):
         if not (root / aoi_name / "stack").exists():
             continue
         entry, _ = build_aoi_entry(aoi_name, root, bundle_root)

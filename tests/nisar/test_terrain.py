@@ -134,3 +134,12 @@ def test_fire_compare_served_when_built(terrain_root):
     assert client.get(f"/api/nisar/{AOI}/fire-compare").json() == {"both_km2": 3}
     assert client.get(f"/api/nisar/{AOI}/fire-compare/agreement.png").content == b"png"
     assert client.get(f"/api/nisar/{AOI}/fire-compare/summary.png").status_code == 404
+
+
+def test_optical_water_served_when_built(terrain_root):
+    root, _, _ = terrain_root
+    client = TestClient(create_app(data_root=root))
+    assert client.get(f"/api/nisar/{AOI}/optical-water").json() is None
+    (root / AOI / "products").mkdir(parents=True, exist_ok=True)
+    (root / AOI / "products" / "optical_water.json").write_text('{"series": {"2026-10-19": {"water_km2": 13}}}')
+    assert client.get(f"/api/nisar/{AOI}/optical-water").json()["series"]["2026-10-19"]["water_km2"] == 13
