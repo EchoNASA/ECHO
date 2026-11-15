@@ -20,7 +20,8 @@ import rasterio.warp
 from pyproj import Transformer
 
 from orion.nisar.change import change_class, db_change, events as change_events
-from orion.nisar.config import (CHANGE_DB, FV_CLASSES, FV_RISE_DB, MIN_OBS_MOVE, MISSION_GAPS, STEP_DB,
+from orion.nisar.config import (CHANGE_DB, FV_CLASSES, FV_RISE_DB, MIN_OBS_MOVE, MISSION_GAPS, SNOW_ICE_CLASS,
+                                 STEP_DB,
                                  aoi as get_aoi, data_root as default_data_root)
 from orion.nisar.config import manifest as get_manifest
 from orion.nisar.explain import FOREST_CLASSES, Evidence, explain
@@ -96,6 +97,19 @@ def _gap_reason(date_a, date_b):
     return None
 
 
+def _simplified(geometry, tol_m):
+    """GeoJSON (EPSG:4326) outline simplified to ~tol_m and rounded to 1e-5 deg (~1 m); areas are computed before.
+    The tolerance is in longitude degrees at the outline's latitude (a degree of longitude shrinks toward the poles)."""
+    import math
+    from shapely.geometry import mapping, shape
+    g = shape(geometry)
+    tol_deg = tol_m / (111_320 * max(0.2, math.cos(math.radians(g.centroid.y))))
+    g = g.simplify(tol_deg, preserve_topology=True)
+    rnd = lambda c: [rnd(x) for x in c] if isinstance(c[0], (list, tuple)) else [round(c[0], 5), round(c[1], 5)]  # noqa: E731
+    out = mapping(g)
+    return {"type": out["type"], "coordinates": rnd(out["coordinates"])}
+
+
 def _water_flag(frac):
     """Event-level water yes/no from the fraction of its pixels that are water (majority rule); None if unknown."""
     if frac is None:
@@ -103,7 +117,7 @@ def _water_flag(frac):
     return bool(frac >= 0.5)
 
 
-def _cache_key(dated_paths, selected_dates, omitted_dates, exclude_dates, context_paths=()):
+def _cache_key(dated_paths, selected_dates, omitted_dates, exclude_dates, context_paths=(), aoi_cfg=None):
     """Identity of everything that can change the output: input file contents (mtime+size) and the processing
     config/code (CHANGE_DB plus every .py file's mtime in this package, so a code edit also invalidates a
     stale cached summary, not just a changed input file). context_paths: optional layers (DEM, permanent water)
@@ -115,7 +129,9 @@ def _cache_key(dated_paths, selected_dates, omitted_dates, exclude_dates, contex
     for p in context_paths:
         h.update(f"{p.name}:{p.stat().st_mtime_ns}:{p.stat().st_size}".encode() if p.exists() else f"{p.name}:-".encode())
     h.update(json.dumps({"selected_dates": selected_dates, "omitted_dates": omitted_dates,
-                          "exclude_dates": exclude_dates, "CHANGE_DB": CHANGE_DB}, sort_keys=True).encode())
+                          "exclude_dates": exclude_dates, "CHANGE_DB": CHANGE_DB,
+                          # the AOI's own settings (water_rules, melt_ref, store_min_event_km2, ...) change the output
+                          "aoi_cfg": aoi_cfg}, sort_keys=True, default=str).encode())
     for py in sorted(Path(__file__).parent.glob("*.py")):
         h.update(f"{py.name}:{py.stat().st_mtime_ns}".encode())
     return h.hexdigest()
@@ -153,7 +169,7 @@ def build(aoi_name, data_root=None, selected_dates=None):
     dates = [d for d, _ in dated_paths]
     aoi_dir = root / aoi_name
     cache_key = _cache_key(dated_paths, selected_dates, omitted_dates, exclude_dates,
-                           (dem_path(aoi_dir), permanent_water_path(aoi_dir)))
+                           (dem_path(aoi_dir), permanent_water_path(aoi_dir)), aoi_cfg=cfg)
     summary_path = out_dir / "summary.json"
     if summary_path.exists():
         cached = json.loads(summary_path.read_text())
@@ -278,6 +294,21 @@ def build(aoi_name, data_root=None, selected_dates=None):
     else:
         base_date = None
 
+    # Wet snow (melt), per date: snow/ice (WorldCover 70) whose HH fell >= STEP_DB below its dry-snow reference
+    # (mean linear power of the configured winter passes) -- the standard radar wet-snow rule: liquid water in
+    # the snowpack absorbs the pulse. Only for AOIs that configure "melt_ref"; refrozen snow returns to normal.
+    melt_km2, melt_ref = {}, [d for d in cfg.get("melt_ref", []) if d in dates]
+    if melt_ref and worldcover is not None:
+        with np.errstate(invalid="ignore", divide="ignore"):
+            ref = 10 * np.log10(np.nanmean(np.stack([10 ** (hh[dates.index(d)] / 10) for d in melt_ref]), axis=0))
+        snow = worldcover == SNOW_ICE_CLASS
+        for i, d in enumerate(dates):
+            if d in melt_ref:
+                continue
+            wet = (snow & (db_change(ref, hh[i]) <= -STEP_DB)).astype(np.uint8)
+            melt_km2[d] = round(float(wet.sum()) * px_km2, 6)
+            _write_u8_geotiff(out_dir / f"melt_{d}.tif", wet, crs, transform, nodata=255)
+
     to_grid = Transformer.from_crs("EPSG:4326", crs, always_xy=True) if worldcover is not None else None
     inv_transform = ~transform
 
@@ -341,7 +372,7 @@ def build(aoi_name, data_root=None, selected_dates=None):
     summary = {
         "aoi": aoi_name, "track": cfg["track"], "dates": dates,
         "water_km2": water_km2, "hh_db_mean": hh_db_mean, "hv_db_mean": hv_db_mean, "fv_km2": fv_km2,
-        "burn_km2": burn_km2,
+        "burn_km2": burn_km2, "melt_km2": melt_km2,
         "changes": change_summary, "n_events": len(all_events), "water_rules": water_rules,
         # Changed area per proposed driver over the whole series (Story tab: natural vs human drivers).
         "driver_km2": {d: round(sum(f["properties"]["area_km2"] for f in all_events
@@ -352,14 +383,24 @@ def build(aoi_name, data_root=None, selected_dates=None):
         "provenance": {"selected_dates": selected_dates, "omitted_dates": omitted_dates, "cache_key": cache_key,
                         "fv_dry_ref": dry_date, "burn_base_date": base_date,
                         "burn_landcover_gate": "WorldCover trees/shrub/mangroves" if worldcover is not None else None,
+                        "melt_ref": melt_ref or None,
                         "water_screen": screen.describe() if screen is not None else None},
     }
     if screen is not None:
         summary["dark_on_slope_km2"] = dark_on_slope_km2
+    if cfg.get("store_min_event_km2"):
+        summary["events_stored_min_km2"] = cfg["store_min_event_km2"]
     summary["narrative"] = narrative(summary)
     summary_path.write_text(json.dumps(summary, indent=2))
     # No indent/pretty-printing here: this file is machine-served (api.py), never hand-edited, and with
     # thousands of real speckle-driven events per-number newlines would multiply its size for no reason.
+    # Long series over big scenes produce tens of thousands of speckle-sized regions (e.g. Vatnajökull: 79,100, a
+    # 156 MB file, 90% under 0.1 km² holding 12% of the changed area). An AOI can store only regions >= a minimum
+    # size; n_events and driver_km2 above still count every region, and the summary records the cut-off.
+    store_min = cfg.get("store_min_event_km2")
+    stored = [f for f in all_events if f["properties"]["area_km2"] >= store_min] if store_min else all_events
+    if store_min:  # and simplify outlines to one pixel: pixel-edge staircases are most of the file size
+        stored = [{**f, "geometry": _simplified(f["geometry"], abs(transform.a))} for f in stored]
     (out_dir / "events.geojson").write_text(
-        json.dumps({"type": "FeatureCollection", "features": all_events}, separators=(",", ":")))
+        json.dumps({"type": "FeatureCollection", "features": stored}, separators=(",", ":")))
     return BuildResult(out_dir, "; ".join(reason_parts) or None, summary)

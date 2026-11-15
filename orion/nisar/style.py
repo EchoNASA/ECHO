@@ -11,6 +11,7 @@ LAYERS = {
     "water": {"kind": "categorical", "per_date": True},
     "fv": {"kind": "categorical", "per_date": True},
     "burn": {"kind": "categorical", "per_date": True},
+    "melt": {"kind": "categorical", "per_date": True},
     "change": {"kind": "categorical", "per_date": False},
     "moves": {"kind": "categorical", "per_date": False},
 }
@@ -37,6 +38,10 @@ LEGENDS = {
                         "(less volume scattering). Counted only on forest/shrub land cover (ESA WorldCover) where that "
                         "layer exists, so curing grass and harvested fields are left out; it still can't tell fire "
                         "apart from logging or storm damage on its own."},
+    "melt": {"title": "Wet snow (melting)", "units": "", "stops": [[1, "#5BC0EB", "HH ≥3 dB below dry winter snow"]],
+             "explain": "Liquid meltwater in the snowpack absorbs the radar pulse, so wet snow turns dark. Counted only on "
+                        "snow and ice (ESA WorldCover), against the average of the dry winter passes. Snow that refreezes "
+                        "returns to normal, so this shows where the snow is melting on that pass, not ice lost."},
     "change": {"title": "HH change", "units": "", "stops": [[1, "#D08770", "brighter"], [2, "#5E81AC", "darker"]],
                "explain": "Amber = the surface got brighter between the two dates (often new water under "
                           "vegetation, or a drier/rougher surface). Blue = it got darker (often new open water)."},
@@ -52,6 +57,7 @@ _CATEGORY_COLOURS = {
     "water": {1: (0x5E, 0x81, 0xAC), 2: (0x6E, 0x63, 0x78)},
     "fv": {1: (0xA3, 0xBE, 0x8C)},
     "burn": {1: (0x4A, 0x2C, 0x2A)},
+    "melt": {1: (0x5B, 0xC0, 0xEB)},
     "change": {1: (0xD0, 0x87, 0x70), 2: (0x5E, 0x81, 0xAC)},
     "moves": {i: tuple(int(c[j:j + 2], 16) for j in (1, 3, 5)) for i, c in enumerate(
         ["#000000", "#4C566A", "#88C0D0", "#BF616A", "#A3BE8C", "#B48EAD"]) if i > 0},

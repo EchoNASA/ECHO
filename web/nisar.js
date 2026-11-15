@@ -17,11 +17,11 @@ const SVGNS = 'http://www.w3.org/2000/svg';
 const fmt = (value, digits = 1) => isNum(value) ? value.toLocaleString('en-US', { maximumFractionDigits: digits, minimumFractionDigits: 0 }) : '—';
 const signed = v => isNum(v) ? `${v < 0 ? '▼ −' : '▲ +'}${Math.abs(v).toFixed(1)} dB` : '—';
 const titleCase = value => String(value).replaceAll('_', ' ').replace(/\b\w/g, c => c.toUpperCase());
-const PASS_LAYERS = ['hh', 'hv', 'water', 'fv', 'burn'];
+const PASS_LAYERS = ['hh', 'hv', 'water', 'fv', 'burn', 'melt'];
 const PERIOD_LAYERS = ['change', 'moves'];
-const DERIVED = new Set(['water', 'fv', 'burn', 'change', 'moves']);
+const DERIVED = new Set(['water', 'fv', 'burn', 'melt', 'change', 'moves']);
 const AGGREGATE = new Set(['change', 'moves']);
-const CODES = { hh: 'HH', hv: 'HV', water: 'WATER MASK', fv: 'FLOODED VEG', burn: 'BURN SCAR', change: 'CHANGE Δ', moves: 'YEARLY MOVE' };
+const CODES = { hh: 'HH', hv: 'HV', water: 'WATER MASK', fv: 'FLOODED VEG', burn: 'BURN SCAR', melt: 'WET SNOW', change: 'CHANGE Δ', moves: 'YEARLY MOVE' };
 // Proposed-driver colours (Nord Aurora/Frost). Uncertain is drawn dashed with no fill, never a confident colour.
 const HH_UNDERLAY_OPACITY = 0.45; // derived layers draw over a dimmed HH image of the same pass for context
 const SIGNIFICANT_AREA_KM2 = 0.5; // map shows only regions at/above this size by default; see eventLayers()
@@ -60,7 +60,7 @@ const state = {
   layer: 'hh', date: null, outlines: false, comparing: false, compareLayer: 'hh', compareDate: null, swipe: 50,
   view: 'findings', toastKey: null, toastTimer: null, terrain: null, view3d: false, exag: 1, water3d: null, water3dCache: new Map(), shadowWhyOpen: false, veg: null, vegOn: false, vegMesh: null,
   loaded: new Set(), preloading: false, preloadTotal: 0, na: new Set(), labels: [], radarSeq: 0, ranges: {}, synth: {}, folds: new Set(),
-  spotCollapsed: false, attribution: null, storyKey: null, storyRefs: new Map(), storyStatic: false, storyTerrain: {}, storyCband: {}, storyFire: {}, compareCompact: false,
+  spotCollapsed: false, attribution: null, storyKey: null, storyRefs: new Map(), storyStatic: false, storyTerrain: {}, storyCband: {}, storyFire: {}, storyOptical: {}, compareCompact: false,
   checkpoints: [], cpOn: true, cpSelected: null, cpMarkers: [], seriesCp: null, spotPending: null,
 };
 const provenance = () => provenanceOf(state.dataset);
@@ -413,8 +413,9 @@ function updateTimelineMarks() {
   $('pass-no').textContent = i >= 0 ? `Pass ${i + 1} of ${state.dates.length} · UTC` : '';
   $('selected-date').textContent = state.date ? fmtDate(state.date) : 'No dates loaded';
   const w = state.summary?.water_km2?.[state.date], noWater = state.summary?.water_rules === false;
-  const burn = state.summary?.burn_km2?.[state.date];
+  const burn = state.summary?.burn_km2?.[state.date], melt = state.summary?.melt_km2;
   $('pass-water').textContent = state.comparing && state.compareDate ? `L ${fmtShort(state.date)} · R ${fmtShort(state.compareDate)}`
+    : noWater && melt && Object.keys(melt).length ? (isNum(melt[state.date]) ? `wet snow ${fmt(melt[state.date])} km² est.` : 'dry-snow reference pass')
     : noWater ? (isNum(burn) && burn > 0 ? `forest HV drop ${fmt(burn)} km² est.` : 'water not estimated here')
     : isNum(w) ? `water ${fmt(w)} km² est.` : state.summary ? 'water — no estimate' : 'raw radar · findings pending';
 }
@@ -1632,7 +1633,9 @@ function cpVisual(aoi, c) {
       checkpointRadarLine(c) ? h('div', {}, h('span', { class: 'cpv-k mono' }, 'RADAR'), h('span', {}, checkpointRadarLine(c))) : null,
       checkpointOpticalLine(c) ? h('div', {}, h('span', { class: 'cpv-k mono' }, 'OPTICAL'), h('span', {}, checkpointOpticalLine(c))) : null,
       ob ? h('div', {}, h('span', { class: 'cpv-k mono' }, 'OPTICAL VERDICT'), h('span', {}, h('span', { class: `badge ${ob.cls}` }, ob.text), ' ', c.optical_label || '')) : null),
-    h('p', { class: 'fine dim' }, fire ? 'Sentinel-2 false colour (SWIR, NIR, red): healthy forest is green, fresh burn scar is red-brown. ' : 'Sentinel-2 true colour. ',
+    h('p', { class: 'fine dim' }, fire ? 'Sentinel-2 false colour (SWIR, NIR, red): healthy forest is green, fresh burn scar is red-brown. '
+      : c.kind === 'melt' ? 'Sentinel-2 true colour. An optical satellite cannot see whether snow is wet; it sees the surface darken only where snow gives way to bare ice, so “not confirmed” here means the surface stayed white, not that it was not melting. '
+      : 'Sentinel-2 true colour. ',
       'Sentinel-2 is an optical satellite (a different satellite): it needs clear skies, NISAR does not. Each pair uses the clearest scene before and after.'));
 }
 const CP_NOTE = 'Candidate from preview images — use these views to see whether the app’s own water/change logic finds it. If the spot chart shows the drop but the water/change layers don’t, it’s an app-logic issue; if the chart shows no drop, it’s a data issue.';
@@ -1727,10 +1730,12 @@ function cpChangeNote(c) {
 }
 /** Side-by-side of the check point's radar pair, on the layer that shows its kind of change. */
 function cpShowPair(c) {
-  const { date_a: a, date_b: b } = c.radar, layer = c.kind === 'burn' && layerAvailable('burn') ? 'burn' : c.radar.layer;
+  const { date_a: a, date_b: b } = c.radar;
+  const layer = c.kind === 'burn' && layerAvailable('burn') ? 'burn' : c.kind === 'melt' && layerAvailable('melt') ? 'melt'
+    : c.kind === 'drying' && layerAvailable('water') ? 'water' : c.radar.layer;
   if (!state.dates.includes(a) || !state.dates.includes(b)) { toast('warn', `${fmtDate(a)} or ${fmtDate(b)} is not a pass in this dataset.`); return; }
   setLayer(layer);
-  if (layer === 'burn') { if (state.comparing) toggleCompare(false); selectDate(b); return; } // burn is already "since the first pass"
+  if (layer === 'burn' || layer === 'melt') { if (state.comparing) toggleCompare(false); selectDate(b); return; } // already "vs a reference"
   toggleCompare(true, { left: a, right: b, layer });
 }
 function cpShowChange(c) {
@@ -1769,7 +1774,7 @@ function renderCpCard() {
     checkpointRealCheckLine(c) ? h('p', { class: 'cp-text' }, h('strong', {}, checkpointRealCheckLine(c))) : null,
     h('div', { class: 'cp-actions' },
       dates ? btn(`Water: ${fmtShort(dates[0])} vs ${fmtShort(dates[1])}`, () => cpShowWater(c), waterWhy, waterWhy, true)
-        : c.radar ? btn(`${CODES[c.kind === 'burn' && layerAvailable('burn') ? 'burn' : c.radar.layer] || 'HH'}: ${fmtShort(c.radar.date_a)} vs ${fmtShort(c.radar.date_b)}`, () => cpShowPair(c), false, '', true) : null,
+        : c.radar ? btn(`${CODES[c.kind === 'burn' && layerAvailable('burn') ? 'burn' : c.kind === 'melt' && layerAvailable('melt') ? 'melt' : c.kind === 'drying' && layerAvailable('water') ? 'water' : c.radar.layer] || 'HH'}: ${fmtShort(c.radar.date_a)} vs ${fmtShort(c.radar.date_b)}`, () => cpShowPair(c), false, '', true) : null,
       btn(change ? `Change ${fmtShort(change[0])}→${fmtShort(change[1])}` : 'Change layer', () => cpShowChange(c), changeWhy, changeWhy),
       btn('Spot chart at point', () => cpOpenSpot(c), false, '')),
     changeNote ? h('p', { class: `cp-text${/not /.test(changeNote) ? ' gap-warn' : ''}` }, changeNote) : null,
@@ -1954,7 +1959,8 @@ async function goCheckpoint(name, id) {
   if (!c) return;
   const later = c.waterDates?.[1] || c.radar?.date_b;
   if (later && state.dates.includes(later)) selectDate(later);
-  setLayer(c.kind === 'burn' && layerAvailable('burn') ? 'burn' : c.radar?.layer === 'hv' ? 'hv' : 'hh'); setOutlines(false);
+  setLayer(c.kind === 'burn' && layerAvailable('burn') ? 'burn' : c.kind === 'melt' && layerAvailable('melt') ? 'melt'
+    : c.kind === 'drying' && layerAvailable('water') ? 'water' : c.radar?.layer === 'hv' ? 'hv' : 'hh'); setOutlines(false);
   selectCheckpoint(c.id);
   cpOpenSpot(c);
 }
@@ -1996,22 +2002,23 @@ function storySwipe(aoi, [a, b], layer) {
     h('span', { class: 'sw-hint mono' }, `◀ ${CODES[layer]} · DRAG ▶`));
 }
 /** Small real-data chart: the headline series per pass (water or HV-drop area), or brighter/darker area per window. */
-function storySeriesChart(summary, kind, event, color) {
+function storySeriesChart(summary, kind, event, color, override = null) {
   const W = 520, H = 150, L = 38, R = 10, T = 14, B = 26;
-  const dates = [...(summary?.dates || [])].filter(validDate).sort();
+  const dates = [...new Set([...(summary?.dates || []), ...Object.keys(override?.series || {})])].filter(validDate).sort();
   if (dates.length < 2) return null;
   const x0 = dayNum(dates[0]), x1 = dayNum(dates.at(-1));
   const X = d => L + (dayNum(d) - x0) / Math.max(1, x1 - x0) * (W - L - R);
   const kids = [];
   const txt = (x, y, s, anchor = 'middle', fill = '#8B95A7') => svgEl('text', { x, y, 'font-size': 10, fill, 'text-anchor': anchor, 'font-family': 'JetBrains Mono, monospace' }, s);
   let title;
-  if (kind === 'flood' || kind === 'fire') {
-    const series = kind === 'flood' ? summary.water_km2 : summary.burn_km2;
+  if (kind === 'flood' || kind === 'fire' || kind === 'drying' || kind === 'melt') {
+    const series = override?.series || (kind === 'fire' ? summary.burn_km2 : kind === 'melt' ? summary.melt_km2 : summary.water_km2);
     const pts = dates.filter(d => isNum(series?.[d])).map(d => [d, series[d]]);
     if (kind === 'fire' && summary.provenance?.burn_base_date) pts.unshift([summary.provenance.burn_base_date, 0]);
     if (pts.length < 2) return null;
     const max = Math.max(...pts.map(p => p[1])) || 1, Y = v => T + (1 - v / max) * (H - T - B);
-    title = kind === 'flood' ? 'Open water, km² (estimate) per pass' : `HV-drop area, km² vs ${fmtShort(pts[0][0])} (estimate)`;
+    title = override?.title || (kind === 'fire' ? `HV-drop area, km² vs ${fmtShort(pts[0][0])} (estimate)`
+      : kind === 'melt' ? 'Wet (melting) snow, km² per pass (estimate)' : 'Open water, km² (estimate) per pass');
     kids.push(svgEl('line', { x1: L, x2: W - R, y1: Y(0), y2: Y(0), stroke: '#4C566A' }), txt(L - 6, Y(max) + 4, fmt(max, max >= 100 ? 0 : 1), 'end'), txt(L - 6, Y(0) + 4, '0', 'end'));
     const path = pts.map(([d, v], i) => `${i ? 'L' : 'M'}${X(d).toFixed(1)} ${Y(v).toFixed(1)}`).join(' ');
     kids.push(svgEl('path', { d: `${path} L${X(pts.at(-1)[0])} ${Y(0)} L${X(pts[0][0])} ${Y(0)} Z`, fill: color, opacity: 0.18 }),
@@ -2034,8 +2041,8 @@ function storySeriesChart(summary, kind, event, color) {
       X(event) > W * 0.7 ? txt(X(event) - 4, T + 2, `reported ${fmtShort(event)}`, 'end', '#D08770') : txt(X(event) + 4, T + 2, `reported ${fmtShort(event)}`, 'start', '#D08770'));
   }
   const ticks = []; // keep first and last, drop any tick closer than 48 px to the one before (labels would overlap)
-  for (const d of dates) if (!ticks.length || X(d) - X(ticks.at(-1)) >= 48) ticks.push(d);
-  if (ticks.at(-1) !== dates.at(-1)) { if (X(dates.at(-1)) - X(ticks.at(-1)) < 48 && ticks.length > 1) ticks.pop(); ticks.push(dates.at(-1)); }
+  for (const d of dates) if (!ticks.length || X(d) - X(ticks.at(-1)) >= 60) ticks.push(d);
+  if (ticks.at(-1) !== dates.at(-1)) { if (X(dates.at(-1)) - X(ticks.at(-1)) < 60 && ticks.length > 1) ticks.pop(); ticks.push(dates.at(-1)); }
   for (const d of ticks) kids.push(txt(X(d), H - 8, fmtShort(d), d === dates[0] ? 'start' : d === dates.at(-1) ? 'end' : 'middle'), svgEl('line', { x1: X(d), x2: X(d), y1: H - B, y2: H - B + 4, stroke: '#4C566A' }));
   return h('figure', { class: 'story-chart' }, h('figcaption', { class: 'mono fine' }, title),
     svgEl('svg', { viewBox: `0 0 ${W} ${H}`, width: '100%', role: 'img', 'aria-label': title }, kids));
@@ -2120,6 +2127,17 @@ function storyHeadline(summary, place) {
     return box('Peak open water', big(p.value), 'km²', `ON ${fmtDate(p.date)}${p.ratio ? ` · ${p.ratio.toFixed(1)}× ${fmtShort(p.first)}` : ''}`,
       fv?.value ? h('div', { class: 'peak-2' }, h('div', { class: 'peak-label' }, '+ flooded vegetation'), h('div', { class: 'mono' }, `${fmt(fv.value, 1)} km² · ${fmtShort(fv.date)}`)) : null);
   }
+  if (place?.kind === 'drying') {
+    const src = summary.water_rules === false ? opticalSeries(state.storyOptical[summary.aoi]) : summary.water_km2;
+    const w = Object.entries(src || {}).filter(([d, v]) => validDate(d) && isNum(v)).sort();
+    if (w.length < 2) return null;
+    const low = w.reduce((m, x) => (x[1] < m[1] ? x : m)), [d0, v0] = w[0];
+    return box(summary.water_rules === false ? 'Lake water lost · Sentinel-2' : 'Open water lost', big(Math.max(0, v0 - low[1])), 'km²', `${fmtShort(d0)} ${fmt(v0, 0)} KM² → ${fmtDate(low[0])} ${fmt(low[1], 1)} KM²`);
+  }
+  if (place?.kind === 'melt') {
+    const p = peakOf(summary.melt_km2); if (!p) return null;
+    return box('Peak wet (melting) snow', big(p.value), 'km²', `ON ${fmtDate(p.date)} · VS DRY WINTER SNOW`);
+  }
   if (place?.kind === 'fire') {
     const p = peakOf(summary.burn_km2); if (!p) return null;
     const loss = summary.driver_km2?.['biomass loss'];
@@ -2130,6 +2148,7 @@ function storyHeadline(summary, place) {
   return box(place?.event && c.date_a < place.event && place.event <= c.date_b ? 'Surface changed across the event' : 'Largest change between two passes',
     big(c.inc_km2 + c.dec_km2), 'km²', `${fmtShort(c.date_a)} → ${fmtDate(c.date_b)} · ▲${fmt(c.inc_km2, 1)} ▼${fmt(c.dec_km2, 1)}`);
 }
+const opticalSeries = o => o?.series ? Object.fromEntries(Object.entries(o.series).map(([d, v]) => [d, v?.water_km2])) : null;
 const placeOf = aoi => PLACES[aoi.name] || null;
 /** Static skeleton of one chapter; the parts that depend on the summary are filled by updateChapter(). */
 function buildChapter(aoi, i) {
@@ -2171,7 +2190,13 @@ function updateChapter(refs) {
     if (!summary) thumb.append(h('div', { class: 'veil mono' }, failed ? 'FINDINGS FAILED TO LOAD' : 'RAW IMAGES READY · FINDINGS PENDING'));
     refs.media.replaceChildren(thumb);
   }
-  refs.chart.replaceChildren(...[summary ? storySeriesChart(summary, kind, place?.event, safeColor(place?.color || '#88C0D0')) : null].filter(Boolean));
+  if (kind === 'drying' && !(aoi.name in state.storyOptical)) { // Sentinel-2 lake water (scripts/nisar_optical_water.py)
+    state.storyOptical[aoi.name] = null;
+    getJSON(areaPath('optical-water', aoi)).then(o => { state.storyOptical[aoi.name] = o; updateChapter(refs); }, () => {});
+  }
+  const opt = kind === 'drying' && summary?.water_rules === false ? opticalSeries(state.storyOptical[aoi.name]) : null;
+  refs.chart.replaceChildren(...[summary ? storySeriesChart(summary, kind, place?.event, safeColor(place?.color || '#88C0D0'),
+    opt ? { series: opt, title: 'Lake water from Sentinel-2 (a different satellite), km², clearest scene each month' } : null) : null].filter(Boolean));
   const s = dates.length === 1 ? '' : 'es';
   const what = prov === 'real' ? `NISAR L-band pass${s}` : prov === 'synthetic' ? `synthetic radar-like pass${s} (demo data, not NISAR observations)` : `pass${s} (source unverified)`;
   const nAnalysed = summary?.dates?.length;
@@ -2181,6 +2206,20 @@ function updateChapter(refs) {
   if (summary && kind === 'flood') {
     const st = storySteps(summary), peak = peakWater(summary);
     if (peak && st.before) claims.push(claim('c-meas', `● ${tag}`, `Estimated open water went from ${fmt(summary.water_km2[st.before])} km² on ${fmtShort(st.before)} to ${fmt(peak.value)} km² on ${fmtShort(peak.date)}${st.after ? `, and was ${fmt(summary.water_km2[st.after])} km² by ${fmtShort(st.after)}` : ''}.`));
+  }
+  if (summary && kind === 'drying') {
+    const optical = summary.water_rules === false, src = optical ? opticalSeries(state.storyOptical[aoi.name]) : summary.water_km2;
+    const w = Object.entries(src || {}).filter(([d, v]) => validDate(d) && isNum(v)).sort();
+    if (w.length > 1) { const low = w.reduce((m, x) => (x[1] < m[1] ? x : m));
+      claims.push(claim('c-meas', optical ? '● SENTINEL-2' : `● ${tag}`, `${optical ? 'Lake water seen by Sentinel-2 (a different satellite, clearest scene each month)' : 'Estimated open water'} went from ${fmt(w[0][1], 0)} km² on ${fmtShort(w[0][0])} to ${fmt(low[1], 0)} km² on ${fmtShort(low[0])}${low[0] !== w.at(-1)[0] ? `, and was ${fmt(w.at(-1)[1], 0)} km² by ${fmtShort(w.at(-1)[0])}` : ''}.`)); }
+    if (optical) claims.push(claim('c-meas', `● ${tag}`, 'In NISAR the lake is bright on windy passes (waves scatter the pulse back) and dark on calm ones, and the dry salt crust is dark too, so radar alone cannot count the water here. The images still show the lake disappearing.'));
+  }
+  if (summary && kind === 'melt') {
+    const m = Object.entries(summary.melt_km2 || {}).filter(([d, v]) => validDate(d) && isNum(v)).sort(), p = peakOf(summary.melt_km2);
+    if (p && m.length) {
+      const onset = m.find(([, v]) => v >= 0.1 * p.value), last = m.at(-1);
+      claims.push(claim('c-meas', `● ${tag}`, `Wet snow covered ${fmt(p.value)} km² of the ice on ${fmtShort(p.date)}${onset && onset[0] < p.date ? `; it first passed a tenth of that on ${fmtShort(onset[0])}` : ''}, and was ${fmt(last[1])} km² by ${fmtShort(last[0])}${last[1] < 0.2 * p.value ? ', as the snow refroze' : ''}.`));
+    }
   }
   const shadow = summary?.dark_on_slope_km2 && Object.values(summary.dark_on_slope_km2).filter(isNum);
   const water = summary?.water_km2 && Object.values(summary.water_km2).filter(isNum);
@@ -2192,13 +2231,15 @@ function updateChapter(refs) {
   if (summary && isNum(summary.n_events)) claims.push(claim('c-meas', `● ${tag}`, `${fmt(summary.n_events, 0)} candidate change regions (≥ 1 ha) passed the brightness-change checks across the series.`));
   if (!summary) claims.push(h('div', { class: 'claim c-meas', style: 'opacity:.7' }, h('span', { class: 'tag c8' }, `● ${tag}`), h('span', { class: 'dim' }, failed ? 'Findings could not be loaded. Nothing measured is shown.' : 'Pending. Nothing measured is shown yet.')));
   for (const r of place?.reported || []) claims.push(h('div', { class: 'claim c-ext' }, h('span', { class: 'tag' }, '↗ REPORTED'), h('span', {}, `${r.text} `, h('a', { href: r.href, target: '_blank', rel: 'noopener' }, 'Source ↗'))));
-  if (aoi.story && !place?.reported) claims.push(claim('c-ext', '↗ CONTEXT', `${aoi.story} (team notes)`));
+  if (aoi.story && !place?.reported) claims.push(claim('c-ext', '↗ CONTEXT', aoi.story));
   refs.claims.replaceChildren(...claims);
   const head = summary ? storyHeadline(summary, place) : null;
   refs.peak.replaceChildren(...(head ? [head] : !summary ? [h('div', { class: 'ch-pending' }, h('div', {}, h('strong', {}, failed ? 'Findings could not be loaded' : 'Findings are still processing'), h('p', {}, 'We show no numbers until they are ready. You can already scrub the raw radar images.')))] : []));
   refs.peak.hidden = !refs.peak.childNodes.length;
   refs.drivers.replaceChildren(...[summary ? driverBar(summary) : null].filter(Boolean));
-  const openDate = pair?.[1] || dates[0], openLayer = kind === 'fire' && layerAvailableFor(summary, 'burn') ? 'burn' : 'hh';
+  const openDate = pair?.[1] || dates[0];
+  const openLayer = kind === 'fire' && layerAvailableFor(summary, 'burn') ? 'burn' : kind === 'melt' && peakOf(summary?.melt_km2) ? 'melt'
+    : kind === 'drying' ? 'water' : 'hh';
   refs.ctaBtn.onclick = () => goDance(aoi.name, openDate, openLayer);
   if (!(aoi.name in state.storyTerrain)) { // probe once per area: the 3D button shows only where terrain was built
     state.storyTerrain[aoi.name] = false;
@@ -2299,7 +2340,8 @@ function renderStoryCross(withData) {
   const regions = sums.reduce((n, s) => n + (isNum(s.n_events) ? s.n_events : 0), 0);
   const all = withData.flatMap(a => a.dates.filter(validDate)).sort();
   const stat = (v, k) => h('div', { class: 'stat' }, h('span', { class: 'stat-v' }, v), h('span', { class: 'stat-k mono' }, k));
-  $('story-stats').replaceChildren(stat(String(withData.length), 'PLACES, 3 CONTINENTS'), stat(String(passes), 'NISAR PASSES'),
+  const continents = new Set(withData.map(a => placeOf(a)?.continent).filter(Boolean)).size;
+  $('story-stats').replaceChildren(stat(String(withData.length), continents ? `PLACES, ${continents} CONTINENTS` : 'PLACES'), stat(String(passes), 'NISAR PASSES'),
     stat(sums.length ? fmt(regions, 0) : '—', 'CHANGE REGIONS'), stat('HH + HV', 'POLARISATIONS'), stat(all.length ? `${fmtShort(all[0]).slice(3)} ’${all[0].slice(2, 4)} → ${fmtShort(all.at(-1)).slice(3)} ’${all.at(-1).slice(2, 4)}` : '—', 'SPAN'));
   $('story-nav').replaceChildren(...withData.map((a, i) => { const p = placeOf(a);
     return h('a', { href: `#chapter-${a.name}`, class: 'nav-chip', style: `--ch:${safeColor(p?.color || '#88C0D0')}`,

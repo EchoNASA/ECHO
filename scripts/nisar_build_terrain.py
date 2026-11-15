@@ -38,6 +38,10 @@ TERRAIN_AOIS = {
     # so true scale reads flat; opens at 3× (labelled) to show the edifice and the rift around it.
     "khumbu_glacier": {"source": "fabdem", "max_exaggeration": 3.0},
     "haylibubbi_volcano": {"source": "fabdem", "max_exaggeration": 10.0, "default_exaggeration": 3.0},
+    # Vatnajökull: ice cap and outlet glaciers from sea level to ~2,000 m; 3D shows the melt zone climbing the ice.
+    # Lake Poopó: a shallow lake on a flat 3,700 m plateau, so it opens exaggerated (labelled) like Gandak.
+    "vatnajokull": {"source": "fabdem", "max_exaggeration": 3.0},
+    "lake_poopo": {"source": "fabdem", "max_exaggeration": 25.0, "default_exaggeration": 8.0},
 }
 
 

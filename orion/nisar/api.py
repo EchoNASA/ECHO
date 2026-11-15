@@ -679,6 +679,12 @@ def create_app(
         path = terrain_dir(aoi) / "products" / "fire_compare.json"
         return json.loads(path.read_text()) if path.exists() else None  # null, not 404: absence is normal
 
+    @app.get("/api/nisar/{aoi}/optical-water")
+    def optical_water(aoi: str):
+        """Monthly Sentinel-2 open-water area (scripts/nisar_optical_water.py), for areas where radar can't count water."""
+        path = terrain_dir(aoi) / "products" / "optical_water.json"
+        return json.loads(path.read_text()) if path.exists() else None  # null, not 404: absence is normal
+
     @app.get("/api/nisar/{aoi}/fire-compare/{image}.png")
     def fire_compare_image(aoi: str, image: str):
         path = terrain_dir(aoi) / "products" / "fire_compare" / f"{image}.png"

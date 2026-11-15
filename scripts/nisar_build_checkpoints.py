@@ -55,9 +55,15 @@ PLAN = {
                            "s2": (("2025-11-05", "2025-11-22"), ("2025-12-01", "2025-12-20"))},  # after: plume gone
     "khumbu_glacier": {"kind": "snow", "pair": ("2025-11-25", "2026-07-11"), "layer": "hh",
                        "s2": (("2025-11-10", "2025-12-15"), ("2026-06-01", "2026-07-25"))},
+    "lake_poopo": {"kind": "drying", "pair": ("2025-11-06", "2026-10-20"), "layer": "hh",
+                   "s2": (("2025-10-25", "2025-11-25"), ("2026-10-01", "2026-10-31"))},
+    # pair "auto-melt": last dry-winter reference pass -> the pass with the most wet snow (from summary.json)
+    "vatnajokull": {"kind": "melt", "pair": "auto-melt", "layer": "hh",
+                    "s2": (("2026-03-20", "2026-05-15"), ("2026-07-01", "2026-08-31"))},
 }
 INDEX = {"flood": "MNDWI water", "burn": "dNBR burn severity", "debris": "NDVI (green vegetation)",
-         "eruption": "visible brightness (relative change)", "snow": "NDSI snow cover"}
+         "eruption": "visible brightness (relative change)", "snow": "NDSI snow cover",
+         "drying": "MNDWI + NDWI water (salt excluded)", "melt": "visible albedo (relative drop)"}
 
 
 # ---------------------------------------------------------------- radar side
@@ -80,6 +86,15 @@ def radar_mask(aoi, plan):
         mask = forest & (d_hv <= -STEP_DB)
     elif plan["kind"] == "flood":
         mask = d_hh <= -STEP_DB
+    elif plan["kind"] == "drying" and not AOIS[aoi].get("water_rules", True):
+        mask = np.abs(d_hh) >= STEP_DB  # radar can't count water here (wind-bright lake, dark salt): any change
+    elif plan["kind"] == "drying":  # water at the start, none at the end (the app's own water masks)
+        prod = data_root() / aoi / "products"
+        with rasterio.open(prod / f"water_{a}.tif") as ra, rasterio.open(prod / f"water_{b}.tif") as rb:
+            mask = (ra.read(1) == 1) & (rb.read(1) == 0)
+    elif plan["kind"] == "melt":  # wet snow on the peak-melt pass (the app's melt layer)
+        with rasterio.open(data_root() / aoi / "products" / f"melt_{b}.tif") as r:
+            mask = r.read(1) == 1
     else:
         mask = np.abs(d_hh) >= STEP_DB
     valid = np.isfinite(d_hh) & np.isfinite(d_hv)
@@ -164,7 +179,7 @@ def read_band(item, name, bbox, shape):
     return np.where(a == 0, np.nan, a * scale + offset)
 
 
-BANDS = {"flood": ("green", "swir16"), "burn": ("nir", "swir22"), "debris": ("nir", "red"),
+BANDS = {"drying": ("green", "swir16"), "melt": ("red", "green", "blue"), "flood": ("green", "swir16"), "burn": ("nir", "swir22"), "debris": ("nir", "red"),
          "eruption": ("red", "green", "blue"), "snow": ("green", "swir16")}
 
 
@@ -203,8 +218,11 @@ def optical_change(kind, pre, post):
                    changed_pct=round(100 * float((v >= 0.1).mean()), 1) if v.size else None,
                    moderate_pct=round(100 * float((v >= 0.27).mean()), 1) if v.size else None)
         return out
-    if kind in ("flood", "snow"):
-        f = (lambda s: nd(s["green"], s["swir16"]) >= (0.0 if kind == "flood" else 0.4))
+    if kind in ("flood", "snow", "drying"):
+        if kind == "drying":  # MNDWI > 0 alone also counts bright salt crust; NDWI > 0 removes it
+            f = (lambda s: (nd(s["green"], s["swir16"]) > 0) & (nd(s["green"], s["nir"]) > 0))
+        else:
+            f = (lambda s: nd(s["green"], s["swir16"]) >= (0.4 if kind == "snow" else 0.0))
         a, b = f(pre), f(post)
         out.update(index_before=round(100 * float(a[clear].mean()), 1) if clear.any() else None,
                    index_after=round(100 * float(b[clear].mean()), 1) if clear.any() else None,
@@ -223,6 +241,8 @@ def optical_change(kind, pre, post):
     d = (b - a)[clear & np.isfinite(a) & np.isfinite(b)]
     ok = clear & np.isfinite(a) & np.isfinite(b) & (a > 0.01)
     rel = np.abs(b - a)[ok] / a[ok]  # relative change: an ash blanket evens out dark lava and pale sand alike
+    if kind == "melt":  # melt: only darkening counts (wet snow and bare ice reflect less light than dry snow)
+        rel = ((a - b)[ok] / a[ok]).clip(min=0)
     cv = lambda x: round(float(np.nanstd(x[ok]) / np.nanmean(x[ok])), 3) if ok.any() else None  # noqa: E731
     out.update(index_before=round(float(np.nanmedian(a[clear])), 3) if clear.any() else None,
                index_after=round(float(np.nanmedian(b[clear])), 3) if clear.any() else None,
@@ -235,7 +255,7 @@ def optical_change(kind, pre, post):
 def optical_png(s, kind, path):
     if kind == "burn":   # SWIR false colour: burned ground shows red-brown, healthy forest green
         rgb, hi = (s["swir22"], s["nir"], s["red"]), 0.45
-    elif kind == "snow":
+    elif kind in ("snow", "melt"):  # bright snow: a 0.3 stretch saturates it to white
         rgb, hi = (s["red"], s["green"], s["blue"]), 1.0
     else:
         rgb, hi = (s["red"], s["green"], s["blue"]), 0.3
@@ -271,8 +291,17 @@ def verdict(kind, opt):
     return "partial" if opt["changed_pct"] >= 100 * OPTICAL_SHARE else "not_confirmed"
 
 
+def resolve_pair(aoi, plan):
+    if plan["pair"] != "auto-melt":
+        return tuple(plan["pair"])
+    summary = json.loads((data_root() / aoi / "products" / "summary.json").read_text())
+    melt = summary["melt_km2"]
+    return AOIS[aoi]["melt_ref"][-1], max(melt, key=melt.get)
+
+
 def build(aoi):
-    plan = PLAN[aoi]
+    plan = dict(PLAN[aoi])
+    plan["pair"] = resolve_pair(aoi, plan)
     kind, (a, b), layer = plan["kind"], plan["pair"], plan["layer"]
     mask, valid, d_hh, d_hv, grid = radar_mask(aoi, plan)
     px_km2 = abs(grid[0].a * grid[0].e) / 1e6
