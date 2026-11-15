@@ -1943,7 +1943,7 @@ function storyThumb(aoi, dates) {
 function buildChapter(aoi, i) {
   const dates = [...new Set(aoi.dates.filter(validDate))].sort();
   const refs = { aoi, dates, thumb: storyThumb(aoi, dates), badge: h('span', { class: 'badge b-proc' }), media: h('div', {}), lede: h('p', { class: 'ch-lede' }),
-    peak: h('div', {}), claims: h('div', { class: 'claims' }), ctaBtn: h('button', { type: 'button', class: 'btn btn-p lg' }, 'Explore in Dance'), ctaNote: h('span', { class: 'mono fine', style: 'font-size:11px' }), sites: h('div', {}) };
+    peak: h('div', {}), claims: h('div', { class: 'claims' }), ctaBtn: h('button', { type: 'button', class: 'btn btn-p lg' }, 'Explore in Dance'), ctaNote: h('span', { class: 'mono fine', style: 'font-size:11px' }), sites: h('div', {}), synthesis: h('div', {}) };
   refs.section = h('section', { class: 'chapter', 'aria-labelledby': `ch-${aoi.name}` },
     h('div', { class: 'rule-head' }, h('span', { class: 'num' }, String(i + 1).padStart(2, '0')), h('i'), refs.badge),
     h('article', {},
@@ -1951,7 +1951,7 @@ function buildChapter(aoi, i) {
       h('div', { class: 'ch-text' },
         h('div', {}, h('div', { class: 'mono ch-meta' }, `${titleCase(aoi.name)} · ${trackLine(aoi).replace(' · 12-DAY', '')} · ${fmtShort(dates[0])} → ${fmtDate(dates.at(-1))}`),
           h('h3', { id: `ch-${aoi.name}`, class: 'ch-title' }, titleCase(aoi.name)), refs.lede),
-        refs.peak, refs.claims, refs.sites, h('div', { class: 'ch-cta' }, refs.ctaBtn, refs.ctaNote))));
+        refs.peak, refs.claims, refs.synthesis, refs.sites, h('div', { class: 'ch-cta' }, refs.ctaBtn, refs.ctaNote))));
   return refs;
 }
 /** Refresh badge, veil, steps, claims and CTA of a chapter. Never touches the thumbnail, so no tile is re-requested. */
@@ -2004,6 +2004,21 @@ function updateChapter(refs) {
     cps.slice(0, 2).map(cpRow),
     cps.length > 2 ? fold(`sites-${aoi.name}`, `${cps.length - 2} more check points`, h('div', { class: 'fold-stack' }, cps.slice(2).map(cpRow))) : null)] : []));
   refs.sites.hidden = !cps.length;
+
+  // Every significant region's full-season timeline, added up across the whole AOI (same real endpoint as the
+  // Dance tab's "What happened here" card) -- the richest honest narrative content this app computes, surfaced
+  // here too instead of staying buried one tab away. Fetched once per AOI, cached in state.synth.
+  let syn = state.synth[aoi.name];
+  if (syn === undefined) {
+    state.synth[aoi.name] = null;
+    getJSON(areaPath('synthesis', aoi))
+      .then(d => { state.synth[aoi.name] = d; }, e => { state.synth[aoi.name] = { error: e.message }; })
+      .then(() => updateChapter(refs));
+  }
+  const statements = (syn?.statements || []).filter(x => STORY_KIND[x?.kind] && typeof x.text === 'string').map(claimNode);
+  refs.synthesis.replaceChildren(...(statements.length ? [h('div', { class: 'eyebrow', style: 'margin-top:4px' },
+    `What the full season says · ${syn.n_regions} regions, every timeline added up`),
+    h('div', { class: 'claims' }, statements)] : []));
 }
 function renderStory() {
   const withData = state.aois.filter(a => (a.dates || []).some(validDate));

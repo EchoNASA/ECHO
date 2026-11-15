@@ -11,8 +11,11 @@ import numpy as np
 from orion.nisar.region_story import WORLDCOVER_NAMES, _window_and_mask
 
 CATEGORY_LABELS = {
-    "flood_pulse": "Short-lived flooding (water came and drained)",
-    "lasting_water": "Water appeared and stayed",
+    # "Water" here is the water-mask layer's brightness threshold (orion.nisar.water), not a confirmed flood --
+    # the same dark-pixel classification also fires on burn scar, shadow or bare soil. These labels describe
+    # what was measured (the mask's share rising/falling), not what caused it; that's the driver/hypothesis's job.
+    "flood_pulse": "Water-mask share rose then fell (came and went)",
+    "lasting_water": "Water-mask share rose and stayed",
     "temporary": "Temporary change (came back)",
     "lasting": "Lasting change",
     "recent": "Too recent to judge",
@@ -217,10 +220,12 @@ def synthesize(items, gap_km=1.0, min_area_km2=0.5):
         where = f"around {c['center'][1]:.2f}°N {c['center'][0]:.2f}°E"
         lc = f", mostly {c['landcover'].lower()}" if c["landcover"] else ""
         if c["category"] == "flood_pulse":
-            say("hypothesis", f"{c['n']} neighbouring regions ({c['area_km2']:.1f} km²{lc}) {where} all flooded on "
-                              f"{c['water_date']} and drained by {c['drained_by']}: consistent with one connected flood "
-                              f"event rather than {c['n']} separate ones. Uncertain — neighbourhood is judged from "
-                              f"region outlines, not from terrain or river flow.")
+            say("hypothesis", f"{c['n']} neighbouring regions ({c['area_km2']:.1f} km²{lc}) {where} all show the "
+                              f"water-mask share rising on {c['water_date']} and falling back by {c['drained_by']}: "
+                              f"consistent with one connected event rather than {c['n']} separate ones -- a flood is "
+                              f"one explanation, but the same dark/bright pulse can come from burn scar, shadow or "
+                              f"bare soil (see the Open water layer's own caveat). Uncertain — neighbourhood is "
+                              f"judged from region outlines, not from terrain or river flow.")
         else:
             say("hypothesis", f"{c['n']} neighbouring regions ({c['area_km2']:.1f} km²{lc}) {where} share the same "
                               f"change window ({c['date_a']} → {c['date_b']}) and outcome ({c['label'].split(' (')[0].lower()}): "

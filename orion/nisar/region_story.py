@@ -169,19 +169,24 @@ def story(dates, hh, hv, water=None, landcover=None, explanation=None, detected=
     temporary = lasting is False or move in ("pulse", "cycle")
     if pulse and pulse["drained_by"]:
         days = _days(pulse["date"], pulse["drained_by"])
-        text = (f"Short-lived flooding fits the timeline best: open water appeared on {pulse['date']} and drained "
-                f"within about {days} days, while HH dropped as smooth water reflects radar away.")
+        # "Open water" here is the water-mask's brightness threshold, not a confirmed flood -- the same dark-
+        # pixel rise/fall also fires on burn scar, shadow or bare soil, so this stays a hypothesis either way.
+        text = (f"A water-mask pulse fits the timeline best: the mask rose on {pulse['date']} and fell back "
+                f"within about {days} days, while HH dropped the way smooth water (or ash/char, or shadow) "
+                f"reflects radar away.")
         if driver in WATER_DRIVERS:
             out["consistency"] = "supports"
         elif driver != "uncertain":
             out["consistency"] = "questions"
             pair = f"the {detected[0]} → {detected[1]} pair" if detected and all(detected) else "a single pair of passes"
-            text += (f" The '{driver}' label came from {pair} alone; the full timeline points to flooding on "
-                     f"{pulse['date']} instead or as well (e.g. the label may be the land recovering as water drained).")
-        say("hypothesis", text + " Wet fields or paddies can look similar.")
+            text += (f" The '{driver}' label came from {pair} alone; the full timeline points to this pulse on "
+                     f"{pulse['date']} instead or as well -- flooding is one explanation (the label may be the "
+                     f"land recovering as water drained), burn scar or shadow are others.")
+        say("hypothesis", text + " Wet fields or paddies can look similar too.")
     elif pulse:
-        say("hypothesis", f"Open water appeared on {pulse['date']} and stayed: an ongoing flood, a new channel or "
-                          f"a filled reservoir are all possible. Uncertain.")
+        say("hypothesis", f"The water mask rose on {pulse['date']} and stayed up: an ongoing flood, a new channel, "
+                          f"a filled reservoir, or (outside wetland contexts) burn scar/shadow are all possible. "
+                          f"Uncertain.")
         if driver in WATER_DRIVERS:
             out["consistency"] = "supports"
     elif driver in WATER_DRIVERS:
