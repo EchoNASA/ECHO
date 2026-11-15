@@ -40,21 +40,24 @@ LIMITATIONS = {
     "haylibubbi_volcano": [
         "Only 4 of 28 available dates on track 172A_008 were fetched; too sparse (<6 obs) for Dance Card "
         "time-series classification.",
-        "No WorldCover land-cover layer fetched for this AOI yet, so change events have no driver "
-        "explanation (mechanism/confidence/because fields are absent).",
+        "Bare rock, lava and sand (95% of the scene in WorldCover) are radar-dark like water, so the open-water layer "
+        "over-counts here; the water numbers are not used in the story.",
+        "Ground deformation from the dike (the main volcanic signal) needs interferometric phase (NISAR GUNW), "
+        "not the backscatter (GCOV) used here, so uplift and subsidence are not measured.",
     ],
     "khumbu_glacier": [
         "Only 4 of 16 available dates on track 048D_074 were fetched; too sparse (<6 obs) for Dance Card "
         "time-series classification.",
-        "No WorldCover land-cover layer fetched for this AOI yet, so change events have no driver "
-        "explanation (mechanism/confidence/because fields are absent).",
+        "Glacier flow speed needs feature tracking or interferometry between passes; backscatter (GCOV) shows "
+        "where the surface changed (wet snow, melt, debris), not how fast the ice moved.",
+        "Wet snow is radar-dark like water, so the open-water layer is not used for this area.",
     ],
     "crosswhite_fire": [
         "2026-09-13 was excluded: HH/HV both jumped +2-3 dB nearly uniformly across the whole ~2280 km^2 "
         "scene (checked per-quadrant, <0.2 dB variation) -- a real fire can't brighten an entire frame "
         "evenly, so this is a radiometric calibration anomaly on that one pass, not real backscatter change.",
-        "No WorldCover land-cover layer fetched for this AOI yet, so change events have no driver "
-        "explanation (mechanism/confidence/because fields are absent).",
+        "WorldCover marks 70% of this scene as grassland: dry grass, shadow and bare soil are radar-dark like "
+        "water, so the open-water layer over-counts here and is not used in the story.",
     ],
 }
 

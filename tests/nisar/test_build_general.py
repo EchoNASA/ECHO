@@ -239,3 +239,45 @@ def test_gandak_config_has_analysis_cohort_of_one_config():
                                         "2026-09-28", "2026-10-10"]
     man = manifest("nepal_gandak")["dates"]
     assert {man[d]["config"] for d in gandak["analysis_dates"]} == {"2005"}
+
+
+def _write_worldcover(tmp_path, ref, codes):
+    with rasterio.open(ref) as r:
+        profile = {"driver": "GTiff", "dtype": "uint8", "count": 1, "height": r.height, "width": r.width,
+                   "crs": r.crs, "transform": r.transform, "nodata": 0}
+    wc_path = tmp_path / "test_aoi" / "context" / "worldcover.tif"
+    wc_path.parent.mkdir(parents=True, exist_ok=True)
+    with rasterio.open(wc_path, "w", **profile) as dst:
+        dst.write(codes[None])
+
+
+def test_water_rules_off_drops_water_drivers_and_fv(tmp_path, two_date_stack, monkeypatch):
+    """Same flooded-vegetation evidence as above, but on an AOI where radar-dark is not water (dry grass, lava,
+    wet snow): no water-based driver, no flooded-vegetation layer, and the summary says why."""
+    import orion.nisar.config as cfg
+    dates, paths = two_date_stack
+    cfg.AOIS["test_aoi"].update({"water_rules": False, "water_rules_why": "test: dark is not water"})
+    with rasterio.open(paths[1]) as r:
+        profile, hh, hv = r.profile, r.read(1), r.read(2)
+    with rasterio.open(paths[1], "w", **profile) as dst:
+        dst.write(np.stack([hh + 5.0, hv]))
+    _write_worldcover(tmp_path, paths[0], np.full((24, 24), 20, np.uint8))
+    result = build("test_aoi", data_root=tmp_path)
+    drivers = set(result.summary["driver_km2"])
+    assert drivers and not drivers & {"flooding", "water receding", "flooded vegetation"}
+    assert result.summary["fv_km2"] == {} and "water rules off" in result.reason and result.summary["water_rules"] is False
+
+
+def test_burn_counts_only_forest_when_worldcover_exists(tmp_path, two_date_stack):
+    """HV drops 5 dB everywhere; only the half mapped as trees counts as possible burn scar (grass curing isn't)."""
+    dates, paths = two_date_stack
+    with rasterio.open(paths[1]) as r:
+        profile, hh, hv = r.profile, r.read(1), r.read(2)
+    with rasterio.open(paths[1], "w", **profile) as dst:
+        dst.write(np.stack([hh, hv - 5.0]))
+    codes = np.full((24, 24), 30, np.uint8)
+    codes[:, :12] = 10
+    _write_worldcover(tmp_path, paths[0], codes)
+    result = build("test_aoi", data_root=tmp_path)
+    px_km2 = 20 * 20 / 1e6
+    assert result.summary["burn_km2"][dates[1]] == pytest.approx(24 * 12 * px_km2)

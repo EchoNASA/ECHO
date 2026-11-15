@@ -76,6 +76,7 @@ AOIS = {
     # Manifests built from a live ASF search on 2026-11-14 (same convention as the header docstring);
     # tracks picked as the densest cohort intersecting each bbox. "stretch": new, not yet in the core demo.
     "haylibubbi_volcano": {
+        "water_rules": False, "water_rules_why": "bare rock, lava and sand are radar-dark",
         # Track 165D_082 is the densest cohort over this AOI but is single-pol (SHSH, HHHH only, no HVHV) --
         # reader.py requires HVHV, so 172A_008 (dual-pol DHDH) is used instead.
         "bbox": (40.55, 13.15, 40.95, 13.55), "track": "172A_008", "exclude_dates": [],
@@ -86,6 +87,7 @@ AOIS = {
         "analysis_dates": ["2025-11-10", "2025-11-22", "2025-12-04", "2026-10-24"],
     },
     "khumbu_glacier": {
+        "water_rules": False, "water_rules_why": "wet snow is radar-dark",
         "bbox": (86.75, 27.90, 87.05, 28.10), "track": "048D_074", "exclude_dates": [],
         "dry_ref": ("2025-11-25",), "display_res_m": 20, "stretch": True,
         "story": "Khumbu Glacier (Everest region, Nepal) seasonal flow and melt, 2025-2026",
@@ -93,6 +95,7 @@ AOIS = {
         "analysis_dates": ["2025-11-25", "2026-07-11", "2026-09-21", "2026-11-08"],
     },
     "crosswhite_fire": {
+        "water_rules": False, "water_rules_why": "dry grassland and shadow are radar-dark",
         # Ochoco National Forest, Oregon; real wildfire ignited 2026-07-16. Single NISAR frame (106A_024),
         # confirmed by real footprint geometry to fully contain this bbox -- no cross-frame mosaic needed.
         # 2026-09-13 excluded: HH/HV both jumped +2-3 dB nearly UNIFORMLY across the whole scene (checked

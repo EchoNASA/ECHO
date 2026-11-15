@@ -23,7 +23,7 @@ from orion.nisar.change import change_class, db_change, events as change_events
 from orion.nisar.config import (CHANGE_DB, FV_CLASSES, FV_RISE_DB, MIN_OBS_MOVE, MISSION_GAPS, STEP_DB,
                                  aoi as get_aoi, data_root as default_data_root)
 from orion.nisar.config import manifest as get_manifest
-from orion.nisar.explain import Evidence, explain
+from orion.nisar.explain import FOREST_CLASSES, Evidence, explain
 from orion.nisar.findings import narrative
 from orion.nisar.moves import MOVES, classify, move_limits
 from orion.nisar.water import water_mask, water_threshold
@@ -233,7 +233,15 @@ def build(aoi_name, data_root=None, selected_dates=None):
     # -- the date within *this* cohort with the least standing water is used as a practical stand-in instead,
     # recorded in provenance so it's never mistaken for the configured reference.
     fv_km2 = {}
-    if worldcover is not None and len(dates) >= 2:
+    # Where radar-dark is mostly not water (dry grassland, bare lava, wet snow), the water-mask-based rules would
+    # call ordinary change "flooding"; config turns them off per AOI and the summary says so.
+    water_rules = cfg.get("water_rules", True)
+    if not water_rules:
+        reason_parts.append(f"water rules off for this area ({cfg.get('water_rules_why', 'radar-dark is mostly not water here')}): "
+                            "no flooding/receding/flooded-vegetation drivers, no flooded-vegetation layer")
+        for stale in out_dir.glob("fv_*.tif"):
+            stale.unlink()
+    if worldcover is not None and len(dates) >= 2 and water_rules:
         dry_idx = min(range(len(dates)), key=lambda i: water_km2[dates[i]])
         dry_date = dates[dry_idx]
         for i, d in enumerate(dates):
@@ -251,9 +259,10 @@ def build(aoi_name, data_root=None, selected_dates=None):
     # scattering collapses when canopy burns away: d_hv <= -STEP_DB), but computed against the cohort's own
     # earliest pass rather than a chosen dry date, since fire is a one-off before/after event, not a seasonal
     # cycle -- the earliest pass is the only honest "before" available without a dedicated pre-event reference.
-    # Not gated on WorldCover forest class (unlike the explainer rule) since not every AOI has that layer yet;
-    # this map alone can't rule out logging or storm damage either, so it's labelled "possible burn scar",
-    # not confirmed fire damage -- the same caveat explain.py already states for the same physical signature.
+    # Gated on WorldCover forest/shrub (same classes as explain.py's "biomass loss" rule) when that layer exists:
+    # curing summer grass and harvested fields also lose HV, and that isn't burned canopy. Without WorldCover the
+    # map is ungated (provenance says which). Either way it can't rule out logging or storm damage, so it's
+    # labelled "possible burn scar", not confirmed fire damage.
     burn_km2 = {}
     if len(dates) >= 2:
         base_idx = 0
@@ -262,7 +271,8 @@ def build(aoi_name, data_root=None, selected_dates=None):
             if i == base_idx:
                 continue
             d_hv = db_change(hv[base_idx], hv[i])
-            burn = (d_hv <= -STEP_DB).astype(np.uint8)
+            burn = (d_hv <= -STEP_DB) & (np.isin(worldcover, FOREST_CLASSES) if worldcover is not None else True)
+            burn = burn.astype(np.uint8)
             burn_km2[d] = round(float(burn.sum()) * px_km2, 6)
             _write_u8_geotiff(out_dir / f"burn_{d}.tif", burn, crs, transform, nodata=255)
     else:
@@ -298,8 +308,9 @@ def build(aoi_name, data_root=None, selected_dates=None):
             props["spans_gap"], props["gap_reason"] = gap is not None, gap
             wc = _worldcover_at(props["cx"], props["cy"])
             ev = Evidence(d_hh=props["d_hh"], d_hv=props["d_hv"], worldcover=wc,
-                          water_before=_water_flag(props.get("water_before_frac")),
-                          water_after=_water_flag(props.get("water_after_frac")))
+                          water_before=_water_flag(props.get("water_before_frac")) if water_rules else None,
+                          water_after=_water_flag(props.get("water_after_frac")) if water_rules else None,
+                          water_rules=water_rules)
             x = explain(ev)
             props["explanation"] = {
                 "driver": x.driver, "mechanism": x.mechanism, "confidence": x.confidence,
@@ -331,11 +342,16 @@ def build(aoi_name, data_root=None, selected_dates=None):
         "aoi": aoi_name, "track": cfg["track"], "dates": dates,
         "water_km2": water_km2, "hh_db_mean": hh_db_mean, "hv_db_mean": hv_db_mean, "fv_km2": fv_km2,
         "burn_km2": burn_km2,
-        "changes": change_summary, "n_events": len(all_events),
+        "changes": change_summary, "n_events": len(all_events), "water_rules": water_rules,
+        # Changed area per proposed driver over the whole series (Story tab: natural vs human drivers).
+        "driver_km2": {d: round(sum(f["properties"]["area_km2"] for f in all_events
+                                    if f["properties"]["explanation"]["driver"] == d), 3)
+                       for d in sorted({f["properties"]["explanation"]["driver"] for f in all_events})},
         "moves_pct": moves_pct, "reason": "; ".join(reason_parts) or None,
         "gaps": [[s, e, why] for s, e, why in MISSION_GAPS],
         "provenance": {"selected_dates": selected_dates, "omitted_dates": omitted_dates, "cache_key": cache_key,
                         "fv_dry_ref": dry_date, "burn_base_date": base_date,
+                        "burn_landcover_gate": "WorldCover trees/shrub/mangroves" if worldcover is not None else None,
                         "water_screen": screen.describe() if screen is not None else None},
     }
     if screen is not None:

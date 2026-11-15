@@ -33,6 +33,11 @@ TERRAIN_AOIS = {
     # Rasuwa) -- and terrain is explanatory here specifically because it shows the burned forest edge against
     # the ground, not just a flat extent map.
     "crosswhite_fire": {"source": "fabdem", "max_exaggeration": 3.0},
+    # Khumbu: ~3 km of relief in the scene; 3D separates the glacier tongue in its valley from the slopes that
+    # radar-shadow it. Hayli Gubbi: a low shield in the Afar rift (a few hundred metres of relief over ~40 km),
+    # so true scale reads flat; opens at 3× (labelled) to show the edifice and the rift around it.
+    "khumbu_glacier": {"source": "fabdem", "max_exaggeration": 3.0},
+    "haylibubbi_volcano": {"source": "fabdem", "max_exaggeration": 10.0, "default_exaggeration": 3.0},
 }
 
 

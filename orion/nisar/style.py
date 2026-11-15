@@ -32,10 +32,11 @@ LEGENDS = {
     "fv": {"title": "Flooded vegetation", "units": "", "stops": [[1, "#A3BE8C", "flooded vegetation"]],
            "explain": "Water under plants creates a double bounce (water -> stem -> radar), making HH much "
                       "brighter than in the dry season even though it still looks like forest from above."},
-    "burn": {"title": "Possible burn scar", "units": "", "stops": [[1, "#4A2C2A", "HV dropped vs. earliest pass"]],
+    "burn": {"title": "Possible burn scar", "units": "", "stops": [[1, "#4A2C2A", "HV dropped ≥3 dB vs. earliest pass, on forest"]],
              "explain": "Burned canopy loses its leaves and branches, so cross-polarized (HV) backscatter drops "
-                        "(less volume scattering). This map shows that same drop with no land-cover check, so it "
-                        "can't tell fire apart from logging or storm damage on its own."},
+                        "(less volume scattering). Counted only on forest/shrub land cover (ESA WorldCover) where that "
+                        "layer exists, so curing grass and harvested fields are left out; it still can't tell fire "
+                        "apart from logging or storm damage on its own."},
     "change": {"title": "HH change", "units": "", "stops": [[1, "#D08770", "brighter"], [2, "#5E81AC", "darker"]],
                "explain": "Amber = the surface got brighter between the two dates (often new water under "
                           "vegetation, or a drier/rougher surface). Blue = it got darker (often new open water)."},

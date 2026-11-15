@@ -19,6 +19,7 @@ class Evidence:
     water_after: bool | None = None
     coh: float | None = None
     ls_diff: float | None = None
+    water_rules: bool = True  # False where radar-dark is mostly not water (config "water_rules"): no water drivers
 
 
 @dataclass
@@ -44,7 +45,7 @@ def _fire_rules(e: Evidence):
                        [f"HH rose {abs(e.d_hh):.1f} dB"],
                        "Radar can't tell a receding flood from a drained reservoir."))
     # flooded vegetation never fires alongside an open-water transition rule (that would just restate it)
-    if (not open_water_transition and e.worldcover in FV_CLASSES
+    if (e.water_rules and not open_water_transition and e.worldcover in FV_CLASSES
             and e.d_hh >= FV_RISE_DB and e.d_hv < FV_RISE_DB):
         conf = 0.6 + (0.2 if e.ls_diff is not None and e.ls_diff >= STEP_DB else 0.0)
         fired.append(("flooded vegetation",
