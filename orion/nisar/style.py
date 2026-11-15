@@ -10,6 +10,7 @@ LAYERS = {
     "hv": {"kind": "gray", "range": (-32.0, -12.0), "per_date": True},
     "water": {"kind": "categorical", "per_date": True},
     "fv": {"kind": "categorical", "per_date": True},
+    "burn": {"kind": "categorical", "per_date": True},
     "change": {"kind": "categorical", "per_date": False},
     "moves": {"kind": "categorical", "per_date": False},
 }
@@ -31,6 +32,10 @@ LEGENDS = {
     "fv": {"title": "Flooded vegetation", "units": "", "stops": [[1, "#A3BE8C", "flooded vegetation"]],
            "explain": "Water under plants creates a double bounce (water -> stem -> radar), making HH much "
                       "brighter than in the dry season even though it still looks like forest from above."},
+    "burn": {"title": "Possible burn scar", "units": "", "stops": [[1, "#4A2C2A", "HV dropped vs. earliest pass"]],
+             "explain": "Burned canopy loses its leaves and branches, so cross-polarized (HV) backscatter drops "
+                        "(less volume scattering). This map shows that same drop with no land-cover check, so it "
+                        "can't tell fire apart from logging or storm damage on its own."},
     "change": {"title": "HH change", "units": "", "stops": [[1, "#D08770", "brighter"], [2, "#5E81AC", "darker"]],
                "explain": "Amber = the surface got brighter between the two dates (often new water under "
                           "vegetation, or a drier/rougher surface). Blue = it got darker (often new open water)."},
@@ -45,6 +50,7 @@ LEGENDS = {
 _CATEGORY_COLOURS = {
     "water": {1: (0x5E, 0x81, 0xAC), 2: (0x6E, 0x63, 0x78)},
     "fv": {1: (0xA3, 0xBE, 0x8C)},
+    "burn": {1: (0x4A, 0x2C, 0x2A)},
     "change": {1: (0xD0, 0x87, 0x70), 2: (0x5E, 0x81, 0xAC)},
     "moves": {i: tuple(int(c[j:j + 2], 16) for j in (1, 3, 5)) for i, c in enumerate(
         ["#000000", "#4C566A", "#88C0D0", "#BF616A", "#A3BE8C", "#B48EAD"]) if i > 0},

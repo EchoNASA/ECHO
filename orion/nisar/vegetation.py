@@ -31,7 +31,26 @@ from rasterio.warp import Resampling, reproject, transform_bounds
 from rasterio.windows import Window, from_bounds
 
 META_CHM = "https://dataforgood-fb-data.s3.amazonaws.com/forests/v1/alsgedi_global_v6_float/chm/{qk}.tif"
-GLAD_URL = "https://glad.geog.umd.edu/Potapov/Forest_height_2019/Forest_height_2019_NASIA.tif"
+# UMD GLAD ships this product as separate regional mosaics, not one global file. Bounds below are the real
+# extents read off each file (rasterio .bounds), not guessed from a map -- an AOI outside all of them should
+# fail loudly (ValueError) rather than silently cross-check against the wrong continent's forest heights.
+GLAD_REGIONS = {
+    "NASIA": (62.9995, 24.9995, 159.0005, 52.0005),
+    "SASIA": (65.9995, -11.0005, 168.0005, 25.0005),
+    "NAM": (-161.0005, 12.9995, -51.9995, 52.0005),
+    "SAM": (-88.0005, -56.0005, -33.9995, 13.0005),
+    "AUS": (111.9995, -48.0005, 180.0005, -10.9995),
+}
+
+
+def glad_url_for(bbox) -> str:
+    """The one GLAD regional mosaic whose real extent contains this AOI's bbox centre."""
+    cx, cy = (bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2
+    for region, (x0, y0, x1, y1) in GLAD_REGIONS.items():
+        if x0 <= cx <= x1 and y0 <= cy <= y1:
+            return f"https://glad.geog.umd.edu/Potapov/Forest_height_2019/Forest_height_2019_{region}.tif"
+    raise ValueError(f"no known GLAD regional tile covers bbox {bbox}; check https://glad.umd.edu for the "
+                      f"right one and add it to GLAD_REGIONS with its real bounds")
 QK_ZOOM = 9
 BLOCK = 32                   # 1 m pixels per output cell side -> zoom-12 Web-Mercator pixel (38.2 m)
 TREE_MIN_M = 5.0
@@ -150,8 +169,9 @@ def read_canopy(aoi_dir):
         return src.read(1), src.read(2), src.transform, src.crs
 
 
-def cross_check(aoi_dir, bbox, glad_url=GLAD_URL) -> dict:
+def cross_check(aoi_dir, bbox, glad_url=None) -> dict:
     """Compare Meta (aggregated) with UMD GLAD 2019 (30 m) over the AOI: forest cells in both (height >= 5 m)."""
+    glad_url = glad_url or glad_url_for(bbox)
     cover, height, tr, crs = read_canopy(aoi_dir)
     env = rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR", CPL_VSIL_CURL_ALLOWED_EXTENSIONS=".tif")
     with env, rasterio.open("/vsicurl/" + glad_url) as g:

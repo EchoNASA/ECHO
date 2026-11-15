@@ -20,7 +20,7 @@ import rasterio.warp
 from pyproj import Transformer
 
 from orion.nisar.change import change_class, db_change, events as change_events
-from orion.nisar.config import (CHANGE_DB, FV_CLASSES, FV_RISE_DB, MIN_OBS_MOVE, MISSION_GAPS,
+from orion.nisar.config import (CHANGE_DB, FV_CLASSES, FV_RISE_DB, MIN_OBS_MOVE, MISSION_GAPS, STEP_DB,
                                  aoi as get_aoi, data_root as default_data_root)
 from orion.nisar.config import manifest as get_manifest
 from orion.nisar.explain import Evidence, explain
@@ -247,6 +247,27 @@ def build(aoi_name, data_root=None, selected_dates=None):
     else:
         dry_date = None
 
+    # Burn scar / biomass loss (per-date): same physical rule as explain.py's "biomass loss" driver (HV volume
+    # scattering collapses when canopy burns away: d_hv <= -STEP_DB), but computed against the cohort's own
+    # earliest pass rather than a chosen dry date, since fire is a one-off before/after event, not a seasonal
+    # cycle -- the earliest pass is the only honest "before" available without a dedicated pre-event reference.
+    # Not gated on WorldCover forest class (unlike the explainer rule) since not every AOI has that layer yet;
+    # this map alone can't rule out logging or storm damage either, so it's labelled "possible burn scar",
+    # not confirmed fire damage -- the same caveat explain.py already states for the same physical signature.
+    burn_km2 = {}
+    if len(dates) >= 2:
+        base_idx = 0
+        base_date = dates[base_idx]
+        for i, d in enumerate(dates):
+            if i == base_idx:
+                continue
+            d_hv = db_change(hv[base_idx], hv[i])
+            burn = (d_hv <= -STEP_DB).astype(np.uint8)
+            burn_km2[d] = round(float(burn.sum()) * px_km2, 6)
+            _write_u8_geotiff(out_dir / f"burn_{d}.tif", burn, crs, transform, nodata=255)
+    else:
+        base_date = None
+
     to_grid = Transformer.from_crs("EPSG:4326", crs, always_xy=True) if worldcover is not None else None
     inv_transform = ~transform
 
@@ -309,11 +330,12 @@ def build(aoi_name, data_root=None, selected_dates=None):
     summary = {
         "aoi": aoi_name, "track": cfg["track"], "dates": dates,
         "water_km2": water_km2, "hh_db_mean": hh_db_mean, "hv_db_mean": hv_db_mean, "fv_km2": fv_km2,
+        "burn_km2": burn_km2,
         "changes": change_summary, "n_events": len(all_events),
         "moves_pct": moves_pct, "reason": "; ".join(reason_parts) or None,
         "gaps": [[s, e, why] for s, e, why in MISSION_GAPS],
         "provenance": {"selected_dates": selected_dates, "omitted_dates": omitted_dates, "cache_key": cache_key,
-                        "fv_dry_ref": dry_date,
+                        "fv_dry_ref": dry_date, "burn_base_date": base_date,
                         "water_screen": screen.describe() if screen is not None else None},
     }
     if screen is not None:

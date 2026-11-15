@@ -16,11 +16,11 @@ const SVGNS = 'http://www.w3.org/2000/svg';
 const fmt = (value, digits = 1) => isNum(value) ? value.toLocaleString('en-US', { maximumFractionDigits: digits, minimumFractionDigits: 0 }) : '—';
 const signed = v => isNum(v) ? `${v < 0 ? '▼ −' : '▲ +'}${Math.abs(v).toFixed(1)} dB` : '—';
 const titleCase = value => String(value).replaceAll('_', ' ').replace(/\b\w/g, c => c.toUpperCase());
-const PASS_LAYERS = ['hh', 'hv', 'water', 'fv'];
+const PASS_LAYERS = ['hh', 'hv', 'water', 'fv', 'burn'];
 const PERIOD_LAYERS = ['change', 'moves'];
-const DERIVED = new Set(['water', 'fv', 'change', 'moves']);
+const DERIVED = new Set(['water', 'fv', 'burn', 'change', 'moves']);
 const AGGREGATE = new Set(['change', 'moves']);
-const CODES = { hh: 'HH', hv: 'HV', water: 'WATER MASK', fv: 'FLOODED VEG', change: 'CHANGE Δ', moves: 'YEARLY MOVE' };
+const CODES = { hh: 'HH', hv: 'HV', water: 'WATER MASK', fv: 'FLOODED VEG', burn: 'BURN SCAR', change: 'CHANGE Δ', moves: 'YEARLY MOVE' };
 // Proposed-driver colours (Nord Aurora/Frost). Uncertain is drawn dashed with no fill, never a confident colour.
 const HH_UNDERLAY_OPACITY = 0.45; // derived layers draw over a dimmed HH image of the same pass for context
 const SIGNIFICANT_AREA_KM2 = 0.5; // map shows only regions at/above this size by default; see eventLayers()

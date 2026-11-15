@@ -67,6 +67,17 @@ def findings(summary: dict) -> list:
             out.append(f"Flooded vegetation (standing water under tree/crop canopy, detected by HH rising while "
                         f"HV stays flat) peaked on {peak_date} at {peak:.2f} km²{ref_note}.")
 
+    burn = summary.get("burn_km2") or {}
+    if burn:
+        peak_date = max(burn, key=burn.get)
+        peak = burn[peak_date]
+        if peak > 0:
+            base = (summary.get("provenance") or {}).get("burn_base_date")
+            base_note = f" vs. {base} (the cohort's earliest pass)" if base else ""
+            out.append(f"Possible burn scar / biomass loss (HV dropped, meaning less leaf/branch volume "
+                        f"scattering than before) covered about {peak:.2f} km² by {peak_date}{base_note} -- "
+                        f"radar alone can't rule out logging or storm damage without land-cover context.")
+
     return out
 
 

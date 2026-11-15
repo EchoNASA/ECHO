@@ -29,6 +29,10 @@ from orion.nisar.water_screen import fetch_permanent_water, permanent_water_path
 TERRAIN_AOIS = {
     "nepal_rasuwa": {"source": "fabdem", "max_exaggeration": 3.0},
     "nepal_gandak": {"source": "fabdem", "max_exaggeration": 25.0, "default_exaggeration": 10.0},
+    # Ochoco NF (Oregon): real forested hills, not a flat plain, so true scale already reads as relief (like
+    # Rasuwa) -- and terrain is explanatory here specifically because it shows the burned forest edge against
+    # the ground, not just a flat extent map.
+    "crosswhite_fire": {"source": "fabdem", "max_exaggeration": 3.0},
 }
 
 

@@ -142,6 +142,15 @@ def build_aoi_entry(aoi_name: str, root: Path, bundle_root: Path):
             assets.append({"layer": "fv", "date": d, "path": fp.relative_to(bundle_root).as_posix(),
                             "band": 1, "kind": "categorical", "encoding": "category_uint8", "nodata": 255, **meta})
 
+    burn_dates = []
+    for d in analysis_dates:
+        fp = products_dir / f"burn_{d}.tif"
+        if fp.exists():
+            burn_dates.append(d)
+            meta = _raster_meta(fp)
+            assets.append({"layer": "burn", "date": d, "path": fp.relative_to(bundle_root).as_posix(),
+                            "band": 1, "kind": "categorical", "encoding": "category_uint8", "nodata": 255, **meta})
+
     avail_layers = {
         "hh": {"per_date": True, "dates": raw_dates, "reason": None},
         "hv": {"per_date": True, "dates": raw_dates, "reason": None},
@@ -150,6 +159,8 @@ def build_aoi_entry(aoi_name: str, root: Path, bundle_root: Path):
         "fv": {"per_date": True, "dates": fv_dates,
                "reason": None if fv_dates else "no WorldCover layer for this AOI yet: flooded-vegetation "
                                                 "detection needs land cover to tell flooded canopy from open water"},
+        "burn": {"per_date": True, "dates": burn_dates,
+                 "reason": None if burn_dates else "no compatible analysis cohort built yet"},
     }
     change_pair = _latest_change_pair(products_dir)
     for layer, fname, nodata in (("change", "change.tif", 255), ("moves", "moves.tif", 0)):
