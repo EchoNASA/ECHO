@@ -57,7 +57,7 @@ const state = {
   events: { type: 'FeatureCollection', features: [] }, eventsStatus: 'none', regions: [], selected: -1,
   series: null, marker: null, timer: null, speed: 1, summaryCache: new Map(),
   layer: 'hh', date: null, outlines: false, comparing: false, compareLayer: 'hh', compareDate: null, swipe: 50,
-  view: 'findings', toastKey: null, toastTimer: null,
+  view: 'findings', toastKey: null, toastTimer: null, terrain: null, view3d: false, exag: 1, water3d: null, water3dCache: new Map(), shadowWhyOpen: false, veg: null, vegOn: false, vegMesh: null,
   loaded: new Set(), preloading: false, preloadTotal: 0, na: new Set(), labels: [], radarSeq: 0, ranges: {}, synth: {}, folds: new Set(),
   spotCollapsed: false, attribution: null, storyKey: null, storyRefs: new Map(), compareCompact: false,
   checkpoints: [], cpOn: true, cpSelected: null, cpMarkers: [], seriesCp: null, spotPending: null,
@@ -189,6 +189,70 @@ function renderLayerLists() {
   $('m-layer-code').textContent = CODES[state.layer] || state.layer.toUpperCase();
   $('m-layer').setAttribute('aria-label', `Map layer: ${state.layers[state.layer]?.title || state.layer}. Open layers`);
 }
+/* ---------------- "why some dark areas aren't water" (terrain screen, orion/nisar/water_screen.py) ---------------- */
+const SHADOW_SLOPE_DEG = 10;
+function svgEl(tag, attrs = {}, ...children) {
+  const el = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+  for (const c of children.flat()) if (c != null) el.append(typeof c === 'string' ? document.createTextNode(c) : c);
+  return el;
+}
+/** Side-looking radar over a valley: calm water and a slope hidden behind a ridge both come back dark. */
+function shadowDiagram() {
+  // Drawn to scale for a ~40° look angle (NISAR's swath spans roughly 33–47° from vertical): every pulse travels
+  // parallel at slope 1.19 (dy/dx). The back slope (3.3) is steeper than the pulses, so part of it is never hit.
+  const t = (x, y, s, anchor = 'start', fill = '#D8DEE9') => svgEl('text', { x, y, 'font-size': 10, fill, 'text-anchor': anchor, 'font-family': 'Inter, sans-serif' }, s);
+  const ray = (x1, y1, x2, y2, extra = {}) => svgEl('line', { x1, y1, x2, y2, stroke: '#EBCB8B', 'stroke-width': 1.1, 'stroke-dasharray': '3 2', ...extra });
+  return svgEl('svg', { viewBox: '0 0 260 160', class: 'shadow-diagram', role: 'img', 'aria-label': 'Diagram: radar pulses arrive at an angle. Calm water reflects them away from the satellite, and a steep slope behind a ridge is never reached. Both send nothing back and look dark.' },
+    svgEl('defs', {}, svgEl('marker', { id: 'sd-arrow', viewBox: '0 0 6 6', refX: 5, refY: 3, markerWidth: 5, markerHeight: 5, orient: 'auto' }, svgEl('path', { d: 'M0 0 L6 3 L0 6 Z', fill: '#EBCB8B' }))),
+    t(6, 14, 'NISAR pulses arrive at an angle', 'start', '#88C0D0'),
+    // terrain: flat valley with a lake, gentle front slope, ridge at (150,45), steep back slope, flat valley
+    svgEl('path', { d: 'M0 118 L95 118 L150 45 L172 118 L260 118 L260 160 L0 160 Z', fill: '#3B4252', stroke: '#4C566A', 'stroke-width': 1 }),
+    svgEl('rect', { x: 28, y: 115.5, width: 44, height: 4, rx: 1, fill: '#5E81AC' }),
+    // shadow: back slope + ground the pulses can't reach (grazing ray through the ridge meets the ground at x=211)
+    svgEl('path', { d: 'M150 45 L172 118 L211 118 Z', fill: '#6E6378', opacity: 0.9 }),
+    // pulses (parallel)
+    ray(8, 59, 50, 109),
+    ray(50, 109, 92, 59, { 'marker-end': 'url(#sd-arrow)' }),             // mirror bounce away
+    ray(100, 22, 150, 45),
+    ray(150, 45, 211, 118, { opacity: 0.45 }),                              // grazes the ridge, passes over the shadow
+    t(94, 70, 'bounces away', 'start', '#B4BDCB'),
+    t(6, 136, 'calm water → dark', 'start', '#A9C3E0'),
+    t(254, 136, 'radar shadow → dark', 'end', '#C9BFD4'),
+    t(254, 150, '(slope hidden behind ridge)', 'end', '#B4BDCB'));
+}
+/** Numbers + reason for the selected pass; null when this area has no terrain screen. */
+function shadowExplainer({ compact = false } = {}) {
+  const s = state.summary, d = state.date;
+  const dark = s?.dark_on_slope_km2?.[d], water = s?.water_km2?.[d];
+  if (!isNum(dark) || !isNum(water)) return null;
+  const share = dark + water > 0 ? Math.round(100 * dark / (dark + water)) : 0;
+  const why = h('details', { class: 'shadow-why', ontoggle: e => { state.shadowWhyOpen = e.target.open; } },
+    h('summary', {}, 'Why are some dark areas not counted as water?'),
+    shadowDiagram(),
+    h('p', {}, 'Radar sees calm water as dark because the smooth surface reflects the pulse away like a mirror. ',
+      'But NISAR looks sideways, so on steep mountainsides facing away from it, the ground is hidden behind the ridge and ',
+      'sends nothing back either. That is called radar shadow, and it is just as dark as water.'),
+    h('p', {}, `Still water can only rest on near-flat ground. So a dark pixel is counted as water only if the slope there is `,
+      h('b', {}, `${SHADOW_SLOPE_DEG}° or less`), ' (measured from the Copernicus GLO-30 elevation model), or if ESA WorldCover independently maps permanent water there (that keeps real rivers in steep gorges). ',
+      'Every other dark pixel is shown in ', h('span', { class: 'chip-sw inline shadow' }), ' and is not counted.'),
+    h('p', { class: 'fine' }, 'This is a terrain rule, not a measurement of the shadow itself. Changing the cutoff to 5° or 15° moves the water total by under 0.1 km² here.'));
+  if (state.shadowWhyOpen) why.open = true;
+  return h('div', { class: `shadow-note${compact ? ' compact' : ''}` },
+    h('div', { class: 'shadow-stats' },
+      h('div', {}, h('span', { class: 'chip-sw', style: 'background:#5E81AC' }), h('span', {}, 'Counted as water'), h('span', { class: 'mono' }, `${fmt(water, 2)} km²`)),
+      h('div', {}, h('span', { class: 'chip-sw shadow' }), h('span', {}, 'Dark on a slope · likely radar shadow'), h('span', { class: 'mono' }, `${fmt(dark, 2)} km²`)),
+      h('div', { class: 'mono fine' }, `${fmtShort(d)} · ${share}% of the dark pixels sit on slopes where water can’t rest`)),
+    why);
+}
+function openShadowWhy() {
+  state.shadowWhyOpen = true;
+  if (state.layer !== 'water' && layerAvailable('water')) setLayer('water'); else renderLegend();
+  setCollapsed(false);
+  if (matchMedia('(max-width: 760px)').matches) { setSheet('layers'); openSheet(); }
+  requestAnimationFrame(() => document.querySelector('#legend .shadow-why')?.scrollIntoView({ block: 'nearest', behavior: reducedMotion.matches ? 'auto' : 'smooth' }));
+}
+
 function legendBody(key, compact = false) {
   const info = state.layers[key]; if (!info) return [];
   const stops = info.stops || [];
@@ -237,7 +301,7 @@ function renderLegend() {
     h('p', {}, info.explain || 'No description available.'));
   $('legend').replaceChildren(
     h('div', { class: 'row-between' }, h('span', { class: 'eyebrow' }, `Legend · ${info.title || key}`), h('span', { class: 'mono fine' }, layerUnit(key))),
-    ...legendBody(key), more, h('hr', { class: 'legend-sep' }), ...driverLegend());
+    ...legendBody(key), key === 'water' ? shadowExplainer() : null, more, h('hr', { class: 'legend-sep' }), ...driverLegend());
 }
 function setLayer(key) {
   if (!layerAvailable(key)) return;
@@ -356,6 +420,7 @@ function selectDate(date) {
   hideToast(); // a stale "no data on <old date>" toast must not linger describing a date the user already left
   state.date = date;
   updateTimelineMarks(); renderHud(); renderLayerLists(); refreshMaps(); updateWaterMarker(); renderMobilePeak();
+  if (state.layer === 'water') renderLegend(); // per-pass water vs radar-shadow numbers
   if (state.series) renderChart($('series-chart'), state.series, { highlightDate: date, gaps: allGaps() });
   if (state.comparing) renderCompare();
 }
@@ -522,7 +587,8 @@ async function initMaps() {
   if (typeof maplibregl.supported === 'function' && !maplibregl.supported()) throw new Error('WebGL is unavailable. Enable hardware acceleration to view the radar map.');
   state.map = new maplibregl.Map({ container: 'dance-map', style: baseStyle(), center: [84.2, 27.3], zoom: 7, attributionControl: false });
   state.compareMap = new maplibregl.Map({ container: 'compare-map', style: baseStyle(), center: [84.2, 27.3], zoom: 7, interactive: false, attributionControl: false });
-  state.map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
+  state.map.addControl(new maplibregl.NavigationControl({ showCompass: true, visualizePitch: true }), 'bottom-right');
+  state.map.setMaxPitch(0); state.map.dragRotate.disable(); state.map.touchPitch.disable(); // 2D until 3D is chosen
   updateAttribution();
   state.map.on('move', () => {
     state.compareMap.jumpTo({ center: state.map.getCenter(), zoom: state.map.getZoom(), bearing: state.map.getBearing(), pitch: state.map.getPitch() });
@@ -554,17 +620,18 @@ async function initMaps() {
     loadSpot(event.lngLat.lng, event.lngLat.lat, feature);
   });
   await Promise.all([state.map, state.compareMap].map(map => new Promise(resolve => map.once('load', resolve))));
-  state.ready = true; updateScale(); refreshMaps(); eventLayers(); updateAoiBboxLayer(state.map); drawCheckpoints(); fitArea();
+  if (params.has('debug')) window.__nisarMap = state.map; // opt-in hook for automated browser checks only
+  state.ready = true; updateScale(); refreshMaps(); eventLayers(); updateAoiBboxLayer(state.map); drawCheckpoints(); applyTerrain(); fitArea();
 }
 function fitPadding() {
-  return matchMedia('(max-width: 760px)').matches ? { top: 70, bottom: 200, left: 20, right: 70 } : { top: 40, bottom: 170, left: (body.classList.contains('panels-collapsed') ? 84 : 352), right: 392 };
+  return matchMedia('(max-width: 760px)').matches ? { top: 70, bottom: 200, left: 20, right: 70 } : { top: 40, bottom: 170, left: (body.classList.contains('panels-collapsed') ? 84 : 352), right: (body.classList.contains('right-collapsed') ? 140 : 392) };
 }
 function fitArea() {
   const bbox = state.aoi?.bbox;
   if (state.ready) updateAoiBboxLayer(state.map);
   if (state.ready && Array.isArray(bbox) && bbox.length === 4 && bbox.every(Number.isFinite)) {
-    const padding = fitPadding();
-    state.map.fitBounds([[bbox[0], bbox[1]], [bbox[2], bbox[3]]], { padding, duration: ms(650) });
+    const padding = fitPadding(), is3d = state.view3d && !!state.terrain;
+    state.map.fitBounds([[bbox[0], bbox[1]], [bbox[2], bbox[3]]], { padding, duration: ms(650), pitch: is3d ? PITCH_3D : 0, bearing: is3d ? -20 : 0, freezeElevation: true });
   }
 }
 function tileUrl(layer, date, aoi = state.aoi) {
@@ -578,7 +645,8 @@ function retireRadar(map, keep = null) {
 }
 function raster(map, layer, date) {
   if (!map) return;
-  const url = state.aoi && date && layer && layerAvailable(layer) ? tileUrl(layer, date) : null;
+  let url = state.aoi && date && layer && layerAvailable(layer) ? tileUrl(layer, date) : null;
+  if (url && map === state.map && layer === 'water' && water3dActive(date)) url += '?codes=2';
   if (map.__radarUrl === url) return;
   map.__radarUrl = url;
   if (!url) { retireRadar(map); if (map === state.map) hideNaOverlay(); return; }
@@ -686,7 +754,380 @@ function refreshMaps() {
   if (!state.ready) return;
   raster(state.map, state.layer, AGGREGATE.has(state.layer) ? (state.dates[0] || state.date) : state.date);
   if (state.comparing) raster(state.compareMap, state.compareLayer, AGGREGATE.has(state.compareLayer) ? (state.dates[0] || state.compareDate) : state.compareDate);
+  updateWater3d(); updateVegetation();
 }
+
+/* ---------------- 3D terrain ---------------- */
+// Real elevation (Copernicus DEM GLO-30, precomputed Terrarium tiles from GET {aoi}/terrain) under the same
+// NISAR raster layers. Only AOIs where 3D is accurate and explanatory have terrain built
+// (docs/plans/2026-11-14-3d-terrain.md §3); elsewhere the 3D button is disabled with the reason, never faked.
+const PITCH_3D = 60, MAX_PITCH = 70;
+async function loadTerrain(aoi, generation) {
+  state.terrain = null; renderView3d();
+  let meta = null;
+  try { meta = await getJSON(areaPath('terrain', aoi)); } catch { meta = null; }
+  if (generation !== state.generation) return;
+  state.terrain = meta && meta.tiles_url && Array.isArray(meta.bounds) ? meta : null;
+  if (!state.terrain && state.view3d) state.view3d = false;
+  // Each area sets its own height-exaggeration limit and starting value: mountains open at 1× (true scale); a flat
+  // floodplain opens exaggerated, because at 1× it is indistinguishable from a 2D map. Always labelled.
+  const max = Number(state.terrain?.max_exaggeration) || 3;
+  const start = Math.min(max, Number(state.terrain?.default_exaggeration) || 1);
+  Object.assign($('exag'), { max: String(max), step: max > 3 ? '1' : '0.5', value: String(start) }); state.exag = start;
+  applyTerrain(); renderView3d();
+}
+function terrainOff(map) {
+  if (map.getTerrain?.()) map.setTerrain(null);
+  if (map.getLayer('terrain-hillshade')) map.removeLayer('terrain-hillshade');
+  for (const id of ['terrain-dem', 'terrain-hs']) if (map.getSource(id)) map.removeSource(id);
+  map.__terrainUrl = null;
+}
+function terrainOn(map, t) {
+  if (map.__terrainUrl !== t.tiles_url) {
+    terrainOff(map);
+    const src = { type: 'raster-dem', tiles: [t.tiles_url], tileSize: t.tile_size || 256, encoding: 'terrarium',
+      minzoom: t.minzoom, maxzoom: t.maxzoom, bounds: t.bounds, attribution: t.attribution };
+    // Separate sources for the mesh and the shading, as MapLibre recommends (they cache at different zooms).
+    map.addSource('terrain-dem', src); map.addSource('terrain-hs', { ...src });
+    // Shaded relief sits under the radar: visible only in the margin around the swath and in data gaps.
+    map.addLayer({ id: 'terrain-hillshade', type: 'hillshade', source: 'terrain-hs',
+      paint: { 'hillshade-shadow-color': '#1d2129', 'hillshade-highlight-color': '#5b6476', 'hillshade-accent-color': '#2E3440', 'hillshade-exaggeration': 0.55 } },
+      map.getLayer('aoi-bbox-fill') ? 'aoi-bbox-fill' : undefined);
+    map.__terrainUrl = t.tiles_url;
+  }
+  map.setTerrain({ source: 'terrain-dem', exaggeration: state.exag });
+}
+function applyTerrain() {
+  if (!state.ready) return;
+  const on = state.view3d && state.terrain;
+  for (const map of [state.map, state.compareMap]) (on ? terrainOn(map, state.terrain) : terrainOff(map));
+  state.map.setMaxPitch(on ? MAX_PITCH : 0);
+  state.map.dragRotate[on ? 'enable' : 'disable'](); state.map.touchPitch[on ? 'enable' : 'disable']();
+  // freezeElevation: MapLibre otherwise keeps the centre elevation frozen at its value when the ease started
+  // (0 m before the DEM tiles load), leaving the camera inside 4-7 km mountains until the user drags the map.
+  if (on && state.map.getPitch() < 5) state.map.easeTo({ pitch: PITCH_3D, bearing: -20, duration: ms(900), freezeElevation: true });
+  if (!on && (state.map.getPitch() || state.map.getBearing())) state.map.easeTo({ pitch: 0, bearing: 0, duration: ms(600), freezeElevation: true });
+  refreshMaps(); // switches the water layer between flat pixels and 3D surfaces
+}
+function setView3d(on) {
+  if (on && !state.terrain) return;
+  state.view3d = on; body.classList.toggle('view-3d', on);
+  applyTerrain(); renderView3d();
+}
+function renderView3d() {
+  const t = state.terrain, on = state.view3d && !!t;
+  $('v3d-on').disabled = !t;
+  $('v3d-on').title = t ? 'Show the radar draped on real terrain' : 'No 3D terrain for this area yet: 3D is only built where the elevation data is accurate enough to explain the change.';
+  $('v3d-on').setAttribute('aria-pressed', String(on)); $('v3d-off').setAttribute('aria-pressed', String(!on));
+  $('exag-wrap').hidden = !on; $('terrain-note').hidden = !on;
+  $('veg-toggle').hidden = !(on && state.veg); $('veg-toggle').setAttribute('aria-pressed', String(!!state.vegOn));
+  const flat = Number(t?.default_exaggeration) > 1;
+  $('exag-val').textContent = state.exag === 1 ? `1× true scale${flat ? ' (flat plain: looks 2D)' : ''}` : `${state.exag}× taller than real`;
+  $('terrain-note').textContent = t ? `Terrain: ${t.source.split(' (')[0]}${/bare/i.test(t.surface_type || '') ? ' bare earth' : ''} · ${t.surface_epoch} · ±${t.relative_accuracy_m ?? 4} m rel.` : '';
+  $('terrain-note').title = t ? `${t.source}. ${t.surface_type}. Heights: ${t.vertical_datum}. Accuracy: ${t.accuracy}. ${t.attribution}` : '';
+}
+/* ---------------- 3D water surfaces ---------------- */
+// Precomputed per pass by orion/nisar/water3d.py from the terrain-screened NISAR water mask + the DEM: permanent
+// water drawn at the DEM's own water-surface height (depth not measured), new water at a level interpolated from
+// its shoreline (FwDET), water on mapped snow flagged as possibly wet snow. Where NASA SWOT measured the water
+// surface within 3 days, that measured level is used instead, and depth = SWOT level - bare ground. Depth is
+// coloured only where it exceeds the DEM's relative error (u_acc); shallower water is one uniform sheet.
+// Vertex: float32 [dx, dy, level_m, depth_m, kind], dx/dy relative to a float64 Web-Mercator origin.
+const WATER_LIFT_M = 1.5; // keeps a surface at exactly DEM height from z-fighting with the terrain mesh (< DEM accuracy)
+const water3dActive = (date = state.date) => !!(state.view3d && state.terrain && state.water3d && state.layer === 'water' && state.water3d.dates?.[date]);
+async function loadWater3d(aoi, generation) {
+  state.water3d = null; state.water3dCache = new Map();
+  let idx = null;
+  try { idx = await getJSON(areaPath('water3d', aoi)); } catch { idx = null; }
+  if (generation !== state.generation) return;
+  state.water3d = idx && idx.bin_url && Array.isArray(idx.origin) ? idx : null;
+  refreshMaps();
+}
+async function water3dMesh(date) {
+  const key = `${state.aoi?.name}|${date}`;
+  if (!state.water3dCache.has(key)) {
+    const meta = state.water3d.dates[date];
+    const p = fetch(state.water3d.bin_url.replace('{date}', encodeURIComponent(date))).then(r => {
+      if (!r.ok) throw new Error(`water mesh ${r.status}`); return r.arrayBuffer();
+    }).then(buf => ({ verts: new Float32Array(buf, 0, meta.vertices * 5), index: new Uint32Array(buf, meta.vertices * 20, meta.indices) }));
+    state.water3dCache.set(key, p);
+  }
+  return state.water3dCache.get(key);
+}
+function mat4Mul(a, b) { // column-major 4×4, float64
+  const o = new Array(16);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
+    o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+  }
+  return o;
+}
+function water3dLayer() {
+  const VS = `
+    attribute vec2 a_xy; attribute float a_level; attribute float a_depth; attribute float a_kind;
+    uniform mat4 u_matrix; uniform float u_zscale; uniform float u_zoff;
+    varying float v_depth; varying float v_kind;
+    void main() {
+      v_depth = a_depth; v_kind = a_kind;
+      gl_Position = u_matrix * vec4(a_xy, (a_level * u_zscale + u_zoff), 1.0);
+    }`;
+  const FS = `
+    precision mediump float;
+    uniform float u_acc;
+    varying float v_depth; varying float v_kind;
+    void main() {
+      vec4 c;
+      if (v_kind > 1.5) { // on mapped snow/ice: maybe wet snow, drawn pale and striped
+        float s = step(0.5, fract((gl_FragCoord.x + gl_FragCoord.y) / 10.0));
+        c = vec4(mix(vec3(0.72, 0.77, 0.84), vec3(0.55, 0.60, 0.68), s), 0.55);
+      } else if (v_depth < -1.5) { // new water whose depth the elevation data can't resolve: one uniform sheet
+        c = vec4(0.53, 0.75, 0.84, 0.62);
+      } else if (v_depth < 0.0) { // permanent water: surface only, depth not measured
+        c = vec4(0.37, 0.56, 0.78, 0.72);
+      } else if (v_depth < u_acc) { // shallower than the elevation model's error: same sheet as "not resolvable"
+        c = vec4(0.53, 0.75, 0.84, 0.62);
+      } else { // measurably deep: u_acc -> u_acc + 3 m, mid -> deep blue
+        float t = clamp((v_depth - u_acc) / 3.0, 0.0, 1.0);
+        c = vec4(mix(vec3(0.33, 0.58, 0.80), vec3(0.08, 0.20, 0.47), t), 0.72 + 0.2 * t);
+      }
+      gl_FragColor = vec4(c.rgb * c.a, c.a);
+    }`;
+  const layer = {
+    id: 'water3d', type: 'custom', renderingMode: '3d', mesh: null, date: null,
+    onAdd(map, gl) {
+      this.map = map; this.gl = gl;
+      const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+      const p = this.program = gl.createProgram();
+      gl.attachShader(p, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(p);
+      this.loc = Object.fromEntries(['a_xy', 'a_level', 'a_depth', 'a_kind'].map(n => [n, gl.getAttribLocation(p, n)]));
+      this.uni = Object.fromEntries(['u_matrix', 'u_zscale', 'u_zoff', 'u_acc'].map(n => [n, gl.getUniformLocation(p, n)]));
+      this.vbo = gl.createBuffer(); this.ibo = gl.createBuffer();
+      this.uint32 = !!(gl.getExtension('OES_element_index_uint') || gl instanceof (window.WebGL2RenderingContext || Object));
+    },
+    setMesh(gl, mesh, date) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo); gl.bufferData(gl.ARRAY_BUFFER, mesh.verts, gl.STATIC_DRAW);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ibo); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.index, gl.STATIC_DRAW);
+      this.count = mesh.index.length; this.date = date; this.map.triggerRepaint();
+    },
+    render(gl, a, b) {
+      if (!this.count || !state.water3d) return;
+      const isMatrix = x => x && typeof x.length === 'number' && x.length === 16;
+      const m = isMatrix(a) ? a : (a?.defaultProjectionData?.mainMatrix || a?.modelViewProjectionMatrix || b?.modelViewProjectionMatrix);
+      const [ox, oy] = state.water3d.origin;
+      const T = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, ox, oy, 0, 1]; // translate by the float64 origin on the CPU
+      const exag = this.map.getTerrain?.()?.exaggeration ?? state.exag;
+      const perMeter = maplibregl.MercatorCoordinate.fromLngLat(this.map.getCenter(), 1).z; // terrain uses centre latitude
+      const camElev = this.map.transform?.elevation || 0; // terrain matrix subtracts this; the custom-layer matrix does not
+      gl.useProgram(this.program);
+      gl.uniformMatrix4fv(this.uni.u_matrix, false, new Float32Array(mat4Mul(Array.from(m), T)));
+      gl.uniform1f(this.uni.u_zscale, exag * perMeter);
+      gl.uniform1f(this.uni.u_zoff, (WATER_LIFT_M * exag - camElev) * perMeter);
+      gl.uniform1f(this.uni.u_acc, Number(state.water3d.dem_accuracy_m) || 2); // depth coloured only beyond the DEM error
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ibo);
+      const F = 4, stride = 5 * F;
+      gl.enableVertexAttribArray(this.loc.a_xy); gl.vertexAttribPointer(this.loc.a_xy, 2, gl.FLOAT, false, stride, 0);
+      gl.enableVertexAttribArray(this.loc.a_level); gl.vertexAttribPointer(this.loc.a_level, 1, gl.FLOAT, false, stride, 2 * F);
+      gl.enableVertexAttribArray(this.loc.a_depth); gl.vertexAttribPointer(this.loc.a_depth, 1, gl.FLOAT, false, stride, 3 * F);
+      gl.enableVertexAttribArray(this.loc.a_kind); gl.vertexAttribPointer(this.loc.a_kind, 1, gl.FLOAT, false, stride, 4 * F);
+      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.depthMask(false); // translucent: test against terrain depth, don't occlude itself
+      gl.drawElements(gl.TRIANGLES, this.count, gl.UNSIGNED_INT, 0);
+      gl.depthMask(true);
+    },
+    onRemove(map, gl) { gl.deleteBuffer(this.vbo); gl.deleteBuffer(this.ibo); gl.deleteProgram(this.program); },
+  };
+  return layer;
+}
+/* ---------------- 3D vegetation ---------------- */
+// Tree blocks from measured canopy height (orion/nisar/vegetation.py): Meta/WRI 1 m canopy height aggregated to
+// ~35-70 m cells, standing on the bare-earth terrain. Block height = canopy top height, colour = tree cover. Where
+// an independent map (UMD GLAD, GEDI-calibrated) disagrees on height beyond the stated errors, only the forest
+// extent is drawn (flat), never a disputed height. Vertex: float32 [dx, dy, z_m, tree_height_m, cover, shade].
+async function loadVegetation(aoi, generation) {
+  state.veg = null; state.vegMesh = null;
+  let idx = null;
+  try { idx = await getJSON(areaPath('vegetation', aoi)); } catch { idx = null; }
+  if (generation !== state.generation) return;
+  state.veg = idx && idx.bin_url ? idx : null;
+  renderView3d(); updateVegetation();
+}
+const vegActive = () => !!(state.view3d && state.terrain && state.veg && state.vegOn);
+function vegLayer() {
+  const VS = `
+    attribute vec2 a_xy; attribute float a_z; attribute float a_h; attribute float a_cover; attribute float a_shade;
+    uniform mat4 u_matrix; uniform float u_zscale; uniform float u_zoff;
+    varying float v_h; varying float v_cover; varying float v_shade;
+    void main() {
+      v_h = a_h; v_cover = a_cover; v_shade = a_shade;
+      gl_Position = u_matrix * vec4(a_xy, a_z * u_zscale + u_zoff, 1.0);
+    }`;
+  const FS = `
+    precision mediump float;
+    varying float v_h; varying float v_cover; varying float v_shade;
+    void main() {
+      float t = clamp((v_h - 5.0) / 25.0, 0.0, 1.0);             // 5 m -> 30 m+: young/low -> tall forest
+      vec3 low = vec3(0.64, 0.75, 0.47), tall = vec3(0.16, 0.36, 0.20);
+      vec3 col = mix(low, tall, t);
+      if (v_h < 0.5) col = vec3(0.38, 0.58, 0.33);                // extent only (height not shown)
+      float a = 0.35 + 0.55 * clamp(v_cover, 0.0, 1.0);           // sparse cover -> more see-through
+      gl_FragColor = vec4(col * v_shade * a, a);
+    }`;
+  return {
+    id: 'vegetation3d', type: 'custom', renderingMode: '3d', count: 0,
+    onAdd(map, gl) {
+      this.map = map; this.gl = gl;
+      const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+      const p = this.program = gl.createProgram();
+      gl.attachShader(p, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(p);
+      this.loc = Object.fromEntries(['a_xy', 'a_z', 'a_h', 'a_cover', 'a_shade'].map(n => [n, gl.getAttribLocation(p, n)]));
+      this.uni = Object.fromEntries(['u_matrix', 'u_zscale', 'u_zoff'].map(n => [n, gl.getUniformLocation(p, n)]));
+      this.vbo = gl.createBuffer(); this.ibo = gl.createBuffer();
+    },
+    setMesh(mesh) {
+      const gl = this.gl;
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo); gl.bufferData(gl.ARRAY_BUFFER, mesh.verts, gl.STATIC_DRAW);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ibo); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.index, gl.STATIC_DRAW);
+      this.count = mesh.index.length; this.map.triggerRepaint();
+    },
+    render(gl, a, b) {
+      if (!this.count || !state.veg) return;
+      const isMatrix = x => x && typeof x.length === 'number' && x.length === 16;
+      const m = isMatrix(a) ? a : (a?.defaultProjectionData?.mainMatrix || a?.modelViewProjectionMatrix || b?.modelViewProjectionMatrix);
+      const [ox, oy] = state.veg.origin;
+      const T = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, ox, oy, 0, 1];
+      const exag = this.map.getTerrain?.()?.exaggeration ?? state.exag;
+      const perMeter = maplibregl.MercatorCoordinate.fromLngLat(this.map.getCenter(), 1).z;
+      const camElev = this.map.transform?.elevation || 0;
+      gl.useProgram(this.program);
+      gl.uniformMatrix4fv(this.uni.u_matrix, false, new Float32Array(mat4Mul(Array.from(m), T)));
+      gl.uniform1f(this.uni.u_zscale, exag * perMeter);
+      gl.uniform1f(this.uni.u_zoff, (0.8 * exag - camElev) * perMeter); // < 1 m lift: no z-fighting with the ground
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ibo);
+      const F = 4, stride = 6 * F;
+      [['a_xy', 2, 0], ['a_z', 1, 2], ['a_h', 1, 3], ['a_cover', 1, 4], ['a_shade', 1, 5]].forEach(([n, size, off]) => {
+        gl.enableVertexAttribArray(this.loc[n]); gl.vertexAttribPointer(this.loc[n], size, gl.FLOAT, false, stride, off * F);
+      });
+      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
+      gl.drawElements(gl.TRIANGLES, this.count, gl.UNSIGNED_INT, 0);
+    },
+    onRemove(map, gl) { gl.deleteBuffer(this.vbo); gl.deleteBuffer(this.ibo); gl.deleteProgram(this.program); },
+  };
+}
+async function updateVegetation() {
+  const map = state.map; if (!state.ready || !map) return;
+  const on = vegActive(), existing = map.getLayer('vegetation3d');
+  renderVegLegend();
+  if (!on) { if (existing) map.removeLayer('vegetation3d'); return; }
+  if (existing) return;
+  const layer = vegLayer();
+  map.addLayer(layer, map.getLayer('water3d') ? 'water3d' : undefined); // water draws over the trees
+  const generation = state.generation;
+  try {
+    if (!state.vegMesh) {
+      const v = state.veg;
+      state.vegMesh = fetch(v.bin_url).then(r => { if (!r.ok) throw new Error(`trees ${r.status}`); return r.arrayBuffer(); })
+        .then(buf => ({ verts: new Float32Array(buf, 0, v.vertices * 6), index: new Uint32Array(buf, v.vertices * 24, v.indices) }));
+    }
+    const mesh = await state.vegMesh;
+    if (generation !== state.generation || !map.getLayer('vegetation3d')) return;
+    layer.setMesh(mesh);
+  } catch (error) { toast('warn', `Trees could not load: ${error.message}`, [], 'veg'); }
+}
+function renderVegLegend() {
+  const el = $('veg-legend'); if (!el) return;
+  const on = vegActive(); el.hidden = !on; if (!on) return;
+  const v = state.veg, cc = v.cross_check || {}, hs = v.heights_shown;
+  el.replaceChildren(
+    h('div', { class: 'w3-row' }, h('span', { class: `w3-sw ${hs ? 'veg-sw' : 'veg-flat'}` }),
+      h('span', {}, hs ? `Trees · block height = canopy top (${fmt(v.height_m?.p10, 0)}–${fmt(v.height_m?.p90, 0)} m), darker = taller, denser = more cover`
+        : 'Forest extent (tree cover ≥ ' + Math.round(100 * v.min_cover) + '%) · heights not shown'),
+      h('span', { class: 'mono fine' }, `${fmt(v.drawn_km2, 0)} km²`)),
+    h('div', { class: 'fine' }, hs
+      ? `${v.source.split(' (')[0]}, imagery ${v.imagery_epoch.replace('Maxar imagery, ', '')}, ${Math.round(v.cell_m)} m cells on bare-earth ${v.ground}. Independent check (UMD GLAD, NASA GEDI-calibrated): median difference ${fmt(cc.meta_minus_glad_median_m, 1)} m.`
+      : `Tree heights are disputed here: ${v.source.split(' (')[0]} puts the median forest top at ${fmt(cc.meta_height_median_m, 0)} m, UMD GLAD (calibrated with NASA GEDI lidar) at ${fmt(cc.glad_height_median_m, 0)} m. Until NASA GEDI lidar settles it, only the forest's extent is drawn, flat on the ground.`),
+    h('div', { class: 'fine dim' }, 'Compare with the NISAR HV layer: forest canopy scatters L-band radar back in the cross-polarised (HV) channel, so forest shows bright in HV.'));
+}
+async function updateWater3d() {
+  const map = state.map; if (!state.ready || !map) return;
+  const on = water3dActive();
+  const existing = map.getLayer('water3d') ? map.__water3d : null;
+  if (!on) { if (existing) { map.removeLayer('water3d'); map.__water3d = null; } renderWater3dLegend(); return; }
+  if (!existing) { map.__water3d = water3dLayer(); map.addLayer(map.__water3d); }
+  renderWater3dLegend();
+  const date = state.date, generation = state.generation;
+  if (map.__water3d.date === date) return;
+  try {
+    const mesh = await water3dMesh(date);
+    if (generation !== state.generation || state.date !== date || !map.__water3d || !map.getLayer('water3d')) return;
+    map.__water3d.setMesh(map.__water3d.gl, mesh, date);
+  } catch (error) { toast('warn', `3D water could not load: ${error.message}`, [], 'water3d'); }
+}
+/** What SWOT measured for this pass, in plain words, with the method one click away. */
+function swotNote(sw, acc) {
+  const when = new Date(sw.time_utc), days = Math.abs(sw.gap_days);
+  const rel = sw.gap_days === 0 ? 'the same day' : `${days} day${days === 1 ? '' : 's'} ${sw.gap_days > 0 ? 'after' : 'before'} this pass`;
+  const dd = sw.new_water_depth, fe = sw.fwdet_level_error_m, pct = v => `${Math.round(100 * v)}%`;
+  return h('div', { class: 'w3-swot' },
+    h('div', { class: 'fine' }, h('b', {}, 'Water level: NASA SWOT'), ` (measured ${fmtShort(when.toISOString().slice(0, 10))}, ${rel}) over ${pct(sw.new_water_covered_share)} of the flood, ±${fmt(sw.uncert_median_m, 2)} m.`,
+      dd ? ` Where measured: median depth ${fmt(Math.max(0, dd.percentiles_m.p50), 1)} m, ${pct(dd.share_deeper_than_accuracy)} deeper than ${acc} m, 1 in 20 points deeper than ${fmt(dd.percentiles_m.p95, 1)} m.` : ''),
+    h('details', { class: 'w3-why' },
+      h('summary', {}, 'How is depth measured?'),
+      h('p', {}, `NISAR shows where the water is. NASA's SWOT satellite measures how high its surface is (radar interferometry, ~0.1–0.25 m per 100 m cell, same height datum as the terrain). Depth = SWOT water height − bare-ground height (FABDEM). The ground height is the weaker of the two (±${acc} m), so only depths beyond ${acc} m are coloured; shallower water is one pale sheet.`),
+      sw.gap_days ? h('p', {}, `SWOT flew ${rel}. The flood was ${sw.gap_days > 0 ? 'already falling, so water at the radar pass was probably at least this deep' : 'still changing; levels may differ'}. Only flood pixels that SWOT also saw as water are measured; the rest keep the shoreline estimate.`) : null,
+      fe ? h('p', {}, `Check on our shoreline method (FwDET) against SWOT: it was off by ${fmt(fe.median, 2)} m on median, half of all points within ${fmt(fe.p25, 1)} to ${fmt(fe.p75, 1)} m (${fe.n.toLocaleString()} points).`) : null,
+      dd ? h('p', {}, `${pct(dd.share_below_ground)} of measured points put the water surface below the mapped ground, the ground model's error showing; those are drawn as 0 m.`) : null));
+}
+function renderWater3dLegend() {
+  const el = $('water3d-legend'), on = water3dActive();
+  el.hidden = !on; if (!on) return;
+  const d = state.water3d.dates[state.date], k = d.area_km2_by_kind || {};
+  const row = (sw, label, value) => h('div', { class: 'w3-row' }, h('span', { class: `w3-sw ${sw}` }), h('span', {}, label), h('span', { class: 'mono fine' }, `${fmt(value, 2)} km²`));
+  // Collapsible to one line so the legend never hides the map it explains (remembered per browser).
+  let min = false; try { min = !!localStorage.getItem('nisar.w3min'); } catch { /* ignore */ }
+  el.classList.toggle('min', min);
+  const head = h('button', { type: 'button', class: 'w3-head', 'aria-expanded': String(!min), title: min ? 'Show the 3D water legend' : 'Minimise this legend',
+    onclick: () => { try { localStorage.setItem('nisar.w3min', min ? '' : '1'); } catch { /* ignore */ } renderWater3dLegend(); } },
+    h('span', { class: 'eyebrow' }, `3D water · ${fmtShort(state.date)}`),
+    min ? h('span', { class: 'mono w3-sum' }, `river ${fmt(k.permanent, 1)} · new ${fmt(k.new, 1)} km²`) : null,
+    h('span', { class: 'w3-toggle' }, min ? 'Show legend' : 'Minimise',
+      svgEl('svg', { class: 'chev', width: 12, height: 12, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2.4, 'aria-hidden': 'true' },
+        svgEl('path', { d: min ? 'M6 9l6 6 6-6' : 'M6 15l6-6 6 6' }))));
+  if (min) { el.replaceChildren(head); return; }
+  const acc = state.water3d.dem_accuracy_m, sw = d.swot, swd = sw?.new_water_depth;
+  const newRows = swd ? [
+    row('w3-unres', `Flood water under ${acc} m deep, or not measured by SWOT (depth within the ±${acc} m ground error)`, Math.max(0, (k.new || 0) - swd.area_km2_deeper_than_accuracy)),
+    row('w3-new', `Flood water deeper than ${acc} m · shade ${acc} → ${acc + 3} m+ (SWOT level − bare ground)`, swd.area_km2_deeper_than_accuracy),
+  ] : [d.new_water_depth && !d.new_water_depth.resolved
+    ? row('w3-unres', `New / flood water · depth not resolvable here (under the ±${acc} m elevation error)`, k.new)
+    : row('w3-new', `New water · shade = depth beyond the ±${acc} m error (${acc} → ${acc + 3} m+)`, k.new)];
+  el.replaceChildren(
+    head,
+    row('w3-perm', sw ? 'Permanent river surface (height measured by SWOT where covered; depth not measured)' : 'Permanent lake / river surface (depth not measured)', k.permanent),
+    ...newRows,
+    row('w3-snow', 'On mapped snow / ice: may be wet snow', k.snow),
+    h('div', { class: 'w3-row' }, h('span', { class: 'w3-sw w3-shadow' }), h('span', {}, 'Dark on a slope: likely radar shadow, not water'),
+      h('span', { class: 'mono fine' }, isNum(state.summary?.dark_on_slope_km2?.[state.date]) ? `${fmt(state.summary.dark_on_slope_km2[state.date], 2)} km²` : '')),
+    h('div', { class: 'fine' }, `Still water can't rest on slopes over ${SHADOW_SLOPE_DEG}°, so dark pixels there are radar shadow (hidden from the sideways-looking radar), not water. `,
+      h('button', { type: 'button', class: 'linkish', onclick: openShadowWhy }, 'Why?')),
+    sw ? swotNote(sw, acc) : d.new_water_depth && !d.new_water_depth.resolved ? h('details', { class: 'w3-why' },
+      h('summary', {}, 'Why no depth colours?'),
+      h('p', {}, `Depth = water level (height of the flood's shoreline) minus the ground, both from the elevation model. On this pass, `,
+        `${Math.round(100 * d.new_water_depth.share_below_accuracy)}% of the flood comes out shallower than the model's ±${state.water3d.dem_accuracy_m} m accuracy `,
+        `(95% under ${fmt(d.new_water_depth.p95_m, 1)} m), so the differences can't be told apart from the model's own error. Rather than paint noise as depth, the flood is drawn as one sheet resting on the ground.`),
+      h('p', {}, state.water3d.swot
+        ? `No NASA SWOT water-level measurement lies within ${state.water3d.swot.max_gap_days} days of this pass, so there is nothing independent to measure depth against. Passes with SWOT (look for "Water level: NASA SWOT") show depth.`
+        : 'It could be genuinely shallow water spreading over paddy fields, or deeper water this method cannot see. An independent water-level measurement (NASA SWOT) would settle it.'))
+      : d.new_water_depth ? h('div', { class: 'mono fine' }, `New water depth: median ${fmt(d.new_water_depth.median_m, 1)} m · 95% under ${fmt(d.new_water_depth.p95_m, 1)} m`) : null,
+    h('div', { class: 'mono fine' }, `Heights: ${state.water3d.dem} (±${state.water3d.dem_accuracy_m} m relative)${state.exag > 1 ? ` · shown ${state.exag}× taller` : ''}`));
+}
+
+$('veg-toggle').addEventListener('click', () => { state.vegOn = !state.vegOn; renderView3d(); updateVegetation(); });
+$('v3d-on').addEventListener('click', () => setView3d(true));
+$('v3d-off').addEventListener('click', () => setView3d(false));
+$('exag').addEventListener('input', event => {
+  state.exag = Number(event.target.value) || 1; renderView3d(); renderWater3dLegend();
+  if (state.view3d && state.terrain) for (const map of [state.map, state.compareMap]) map.setTerrain({ source: 'terrain-dem', exaggeration: state.exag });
+});
 
 /* ---------------- compare / swipe ---------------- */
 function sideLabel(layer, date) { return `${CODES[layer] || layer} · ${AGGREGATE.has(layer) ? periodLabel(layer) : fmtDate(date)}`; }
@@ -851,7 +1292,10 @@ function renderDashboard() {
     nodes.push(h('div', {}, h('div', { class: 'peak-label' }, 'Peak open water'),
       h('div', { class: 'peak' }, h('span', { class: 'num' }, fmt(peak.value, peak.value >= 100 ? 0 : 1)), h('span', { class: 'unit' }, 'km²'), h('span', { class: 'badge b-est', style: 'margin-left:4px' }, 'Estimate')),
       h('div', { class: 'peak-sub' }, 'on ', h('span', { class: 'mono' }, fmtDate(peak.date)),
-        peak.ratio ? [' · ', h('span', { class: 'mono' }, `${peak.ratio.toFixed(1)}×`), ` the ${fmtShort(peak.first)} level`] : null)));
+        peak.ratio ? [' · ', h('span', { class: 'mono' }, `${peak.ratio.toFixed(1)}×`), ` the ${fmtShort(peak.first)} level`] : null),
+      isNum(s.dark_on_slope_km2?.[peak.date]) ? h('div', { class: 'peak-sub shadow-line' },
+        `Excludes ${fmt(s.dark_on_slope_km2[peak.date], s.dark_on_slope_km2[peak.date] < 1 ? 2 : 1)} km² of dark ground on steep slopes (likely radar shadow) · `,
+        h('button', { type: 'button', class: 'linkish', onclick: openShadowWhy }, 'Why?')) : null));
     const svg = document.createElementNS(SVGNS, 'svg');
     svg.setAttribute('id', 'water-chart'); svg.setAttribute('width', '100%'); svg.setAttribute('height', '96'); svg.style.display = 'block'; svg.style.marginTop = '4px';
     const entries = waterEntries(s);
@@ -1139,6 +1583,11 @@ async function loadSpot(lon, lat, feature, opts = {}) {
     renderChart($('series-chart'), series, { highlightDate: state.date, gaps: allGaps() });
     const n = (series.dates || []).length;
     $('spot-status').textContent = `${lonLat(lon, lat)}${inside ? ` · inside ${inside.id}` : ''} · ${n} pass${n === 1 ? '' : 'es'}`;
+    if (state.terrain) { // exact GLO-30 value from the server, not the exaggerated/interpolated mesh height
+      getJSON(areaPath(`terrain/point?lon=${encodeURIComponent(lon)}&lat=${encodeURIComponent(lat)}`, aoi)).then(p => {
+        if (request === state.pointGeneration && isNum(p?.elevation_m)) $('spot-status').textContent += ` · ${fmt(p.elevation_m, 0)} m elevation (GLO-30)`;
+      }).catch(() => {});
+    }
     $('spot-csv').href = areaPath(`series.csv?lon=${encodeURIComponent(lon)}&lat=${encodeURIComponent(lat)}`, aoi);
     $('spot-csv').setAttribute('download', `${aoi.name}-spot.csv`); $('spot-csv').hidden = false;
   } catch (error) {
@@ -1315,6 +1764,14 @@ function setCollapsed(on) { body.classList.toggle('panels-collapsed', on); $('ra
 // A manual collapse/expand overrides the automatic one made by loadSpot(), so closing the spot card won't undo the user's choice.
 $('collapse-left').addEventListener('click', () => { state.spotCollapsed = false; setCollapsed(true); });
 document.querySelectorAll('[data-open-left]').forEach(el => el.addEventListener('click', () => { state.spotCollapsed = false; setCollapsed(false); }));
+function setRightCollapsed(on) {
+  body.classList.toggle('right-collapsed', on); $('open-right').hidden = !on;
+  try { localStorage.setItem('nisar.rightCollapsed', on ? '1' : ''); } catch { /* storage blocked: fine */ }
+  for (const map of [state.map, state.compareMap]) map?.resize?.();
+}
+$('collapse-right').addEventListener('click', () => setRightCollapsed(true));
+$('open-right').addEventListener('click', () => setRightCollapsed(false));
+try { if (localStorage.getItem('nisar.rightCollapsed')) setRightCollapsed(true); } catch { /* ignore */ }
 $('rail-outlines').addEventListener('click', () => setOutlines(!state.outlines));
 $('show-events').addEventListener('click', () => setOutlines(!state.outlines));
 $('m-outlines').addEventListener('click', () => setOutlines(!state.outlines));
@@ -1396,6 +1853,7 @@ async function selectArea(name) {
   $('hud-cursor').textContent = '';
   state.availability = null;
   setView('findings'); rerenderArea(); refreshMaps(); eventLayers(); drawCheckpoints(); fitArea(); preloadDates();
+  loadTerrain(aoi, generation); loadWater3d(aoi, generation); loadVegetation(aoi, generation);
   // Loaded independently of the summary: capability-driven layer gating must not wait on (or
   // require) a built summary, and a failed fetch falls back to layerAvailability()'s heuristic
   // rather than wrongly claiming every derived layer is ready.

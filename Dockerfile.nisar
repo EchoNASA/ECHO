@@ -28,6 +28,13 @@ COPY orion/nisar/moves.py /opt/echo/orion/nisar/moves.py
 COPY orion/nisar/providers.py /opt/echo/orion/nisar/providers.py
 COPY orion/nisar/serve.py /opt/echo/orion/nisar/serve.py
 COPY orion/nisar/style.py /opt/echo/orion/nisar/style.py
+COPY orion/nisar/terrain.py /opt/echo/orion/nisar/terrain.py
+COPY orion/nisar/water3d.py /opt/echo/orion/nisar/water3d.py
+COPY orion/nisar/swot.py /opt/echo/orion/nisar/swot.py
+COPY orion/nisar/vegetation.py /opt/echo/orion/nisar/vegetation.py
+COPY orion/nisar/water_screen.py /opt/echo/orion/nisar/water_screen.py
+COPY orion/nisar/area_synthesis.py /opt/echo/orion/nisar/area_synthesis.py
+COPY orion/nisar/region_story.py /opt/echo/orion/nisar/region_story.py
 COPY scripts/nisar_make_demo.py /opt/echo/scripts/nisar_make_demo.py
 COPY web/ /opt/echo/web/
 

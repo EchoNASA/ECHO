@@ -35,6 +35,9 @@ from orion.nisar.area_synthesis import decimation, sample_regions, synthesize
 from orion.nisar.region_story import sample_region, story as region_story
 from rasterio.features import bounds as rio_bounds
 from orion.nisar.style import LAYERS, LEGENDS, display_range as style_display_range, render as style_render
+from orion.nisar.terrain import elevation_at as terrain_elevation, load_meta as terrain_meta
+from orion.nisar.vegetation import load_index as veg_index
+from orion.nisar.water3d import load_index as water3d_index
 
 
 log = logging.getLogger(__name__)
@@ -278,7 +281,10 @@ def create_app(
                 response.headers["X-Echo-Data-Mode"] = str(meta["mode"])
         except Exception:
             pass
-        response.headers["Cache-Control"] = "no-store"
+        # MVP rule: no-store everywhere, except responses whose URL is content-versioned and that opt in by
+        # setting their own immutable Cache-Control (terrain tiles; see terrain_tile below).
+        if "immutable" not in response.headers.get("Cache-Control", ""):
+            response.headers["Cache-Control"] = "no-store"
         return response
 
     @app.get("/healthz")
@@ -497,7 +503,13 @@ def create_app(
         )
 
     @app.get("/api/nisar/{aoi}/tiles/{layer}/{date}/{z}/{x}/{y}.png")
-    def tiles(aoi: str, layer: str, date: str, z: int, x: int, y: int):
+    def tiles(aoi: str, layer: str, date: str, z: int, x: int, y: int, codes: Optional[str] = None):
+        only_codes = None
+        if codes is not None:
+            try:
+                only_codes = {int(c) for c in codes.split(",") if c != ""}
+            except ValueError:
+                raise HTTPException(422, "codes must be comma-separated integers")
         if layer not in LAYERS:
             raise HTTPException(404, f"unknown layer {layer!r}; known: {sorted(LAYERS)}")
         if not (6 <= z <= 16):
@@ -528,7 +540,8 @@ def create_app(
         data_slice = img.data[0] if img.data.ndim == 3 else img.data
         kind_type = np.float32 if asset.kind == "gray" else np.uint8
         value_range = tuple(gray_ranges(aoi)[layer]) if asset.kind == "gray" else None
-        rgb, alpha = style_render(layer, data_slice.astype(kind_type), mask=img.mask, value_range=value_range)
+        rgb, alpha = style_render(layer, data_slice.astype(kind_type), mask=img.mask, value_range=value_range,
+                                  only_codes=only_codes if asset.kind == "categorical" else None)
         png = rt_render(rgb, alpha, img_format="PNG")
         return Response(png, media_type="image/png")
 
@@ -562,6 +575,92 @@ def create_app(
             media_type="text/csv",
             headers={"Content-Disposition": f'attachment; filename="{prefix}_{lon}_{lat}.csv"'}
         )
+
+    # ---- 3D terrain (precomputed offline by orion/nisar/terrain.py; serving only copies bytes) ----
+    data_dir = getattr(getattr(provider, "bundle", None), "root", None) or getattr(provider, "root", None)
+
+    def terrain_dir(aoi: str) -> Path:
+        names = {a.get("name") for a in provider.aois()}
+        if aoi not in names or data_dir is None:
+            raise HTTPException(404, f"unknown AOI {aoi!r}")
+        return Path(data_dir) / aoi
+
+    @app.get("/api/nisar/{aoi}/terrain")
+    def terrain(aoi: str):
+        meta = terrain_meta(terrain_dir(aoi))
+        if meta is None:
+            raise HTTPException(404, f"no 3D terrain built for {aoi!r}")
+        out = dict(meta)
+        out["tiles_url"] = f"/api/nisar/{aoi}/terrain/{meta['version']}/{{z}}/{{x}}/{{y}}.png"
+        return out
+
+    @app.get("/api/nisar/{aoi}/terrain/point")
+    def terrain_point(aoi: str, lon: float, lat: float):
+        if not (math.isfinite(lon) and math.isfinite(lat)):
+            raise HTTPException(422, "coordinates must be finite numbers")
+        d = terrain_dir(aoi)
+        meta = terrain_meta(d)
+        if meta is None:
+            raise HTTPException(404, f"no 3D terrain built for {aoi!r}")
+        elev = terrain_elevation(d, lon, lat)
+        if elev is None:
+            raise HTTPException(404, "point outside terrain coverage")
+        return {"lon": lon, "lat": lat, "elevation_m": elev, "source": meta["source"],
+                "surface_epoch": meta["surface_epoch"], "accuracy": meta["accuracy"]}
+
+    @app.get("/api/nisar/{aoi}/terrain/{version}/{z}/{x}/{y}.png")
+    def terrain_tile(aoi: str, version: str, z: int, x: int, y: int):
+        d = terrain_dir(aoi)
+        meta = terrain_meta(d)
+        if meta is None or version != meta["version"]:
+            raise HTTPException(404, "unknown terrain version")
+        path = d / "terrain" / "tiles" / str(z) / str(x) / f"{y}.png"
+        if not path.is_file():
+            # outside coverage: MapLibre treats a missing DEM tile as "no terrain here"
+            raise HTTPException(404, "no terrain tile")
+        return Response(path.read_bytes(), media_type="image/png",
+                        headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+    # ---- 3D water surfaces (precomputed offline by orion/nisar/water3d.py) ----
+    @app.get("/api/nisar/{aoi}/water3d")
+    def water3d(aoi: str):
+        idx = water3d_index(terrain_dir(aoi))
+        if idx is None:
+            raise HTTPException(404, f"no 3D water built for {aoi!r}")
+        out = dict(idx)
+        out["bin_url"] = f"/api/nisar/{aoi}/water3d/{idx['version']}/{{date}}.bin"
+        return out
+
+    @app.get("/api/nisar/{aoi}/water3d/{version}/{date}.bin")
+    def water3d_bin(aoi: str, version: str, date: str):
+        d = terrain_dir(aoi)
+        idx = water3d_index(d)
+        if idx is None or version != idx["version"] or date not in idx["dates"]:
+            raise HTTPException(404, "unknown 3D water version or date")
+        path = d / "products" / "water3d" / idx["dates"][date]["file"]
+        headers = {"Cache-Control": "public, max-age=31536000, immutable"}
+        if idx.get("encoding") == "gzip":
+            headers["Content-Encoding"] = "gzip"  # stored pre-compressed; the browser inflates it transparently
+        return Response(path.read_bytes(), media_type="application/octet-stream", headers=headers)
+
+    # ---- 3D vegetation (tree blocks from measured canopy height; precomputed by orion/nisar/vegetation.py) ----
+    @app.get("/api/nisar/{aoi}/vegetation")
+    def vegetation(aoi: str):
+        idx = veg_index(terrain_dir(aoi))
+        if idx is None:
+            raise HTTPException(404, f"no 3D vegetation built for {aoi!r}")
+        out = dict(idx)
+        out["bin_url"] = f"/api/nisar/{aoi}/vegetation/{idx['version']}.bin"
+        return out
+
+    @app.get("/api/nisar/{aoi}/vegetation/{version}.bin")
+    def vegetation_bin(aoi: str, version: str):
+        d = terrain_dir(aoi)
+        idx = veg_index(d)
+        if idx is None or version != idx["version"]:
+            raise HTTPException(404, "unknown vegetation version")
+        return Response((d / "products" / "veg3d" / idx["file"]).read_bytes(), media_type="application/octet-stream",
+                        headers={"Cache-Control": "public, max-age=31536000, immutable", "Content-Encoding": "gzip"})
 
     if web_dir is not None and Path(web_dir).is_dir():
         app.mount("/", StaticFiles(directory=str(web_dir), html=True), name="web")

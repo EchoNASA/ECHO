@@ -606,3 +606,65 @@ button.tile:hover { border-color: rgba(136,192,208,.5); }
 .synth .fold { background: transparent; }
 .synth .fold > :not(summary) { padding: 0 10px 10px; }
 .narrative-text { font-size: 13px; line-height: 1.55; }
+
+/* ---------------- 2D / 3D terrain toggle (docs/plans/2026-11-14-3d-terrain.md) ---------------- */
+/* The 3D bar and the 3D water legend stack in one column, so the legend always sits below the bar, even when it wraps. */
+.map-top-stack { position: absolute; z-index: 5; left: 50%; transform: translateX(-50%); top: 50px; display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; width: calc(100% - var(--left-w) - var(--right-w) - 80px); }
+.map-top-stack > * { pointer-events: auto; }
+.view3d { display: flex; align-items: center; gap: 12px; padding: 5px 10px 5px 5px; border-radius: 12px; max-width: 100%; flex-wrap: wrap; justify-content: center; }
+.v3d-seg { display: inline-flex; gap: 3px; padding: 3px; border-radius: 9px; background: var(--n0); border: 1px solid var(--n3); }
+.v3d-seg button { height: 28px; padding: 0 12px; border-radius: 7px; border: 0; background: transparent; color: var(--n4); font-size: 12.5px; font-weight: 500; white-space: nowrap; }
+.v3d-seg button[aria-pressed="true"] { background: var(--n2); color: var(--n6); box-shadow: inset 0 0 0 1px var(--n3); }
+.v3d-seg button:disabled { opacity: .45; cursor: not-allowed; }
+.exag { display: inline-flex; align-items: center; gap: 8px; }
+.exag input { width: 90px; accent-color: var(--n8); }
+.terrain-note { white-space: nowrap; cursor: help; }
+@media (max-width: 1100px) { .terrain-note { display: none; } }
+@media (max-width: 760px) {
+  .map-top-stack { top: 58px; width: calc(100% - 24px); }
+  .view3d { max-width: 100%; padding: 4px; gap: 8px; }
+  .exag input { width: 70px; }
+}
+.water3d-legend { display: flex; flex-direction: column; gap: 5px; padding: 9px 12px; border-radius: 12px; font-size: 12px; max-width: min(460px, 100%); }
+.w3-row { display: grid; grid-template-columns: 14px 1fr auto; gap: 8px; align-items: center; }
+.w3-sw { width: 14px; height: 10px; border-radius: 3px; border: 1px solid rgba(236,239,244,.2); }
+.w3-perm { background: rgb(94,143,199); }
+.w3-new { background: linear-gradient(90deg, rgb(84,148,204), rgb(20,51,120)); }
+.w3-snow { background: repeating-linear-gradient(135deg, #b8c4d6 0 3px, #8c99ad 3px 6px); }
+@media (max-width: 760px) { .water3d-legend { font-size: 11px; } }
+
+/* ---------------- water vs radar-shadow explainer ---------------- */
+.chip-sw.shadow, .w3-shadow { background: #6E6378; }
+.chip-sw.inline { display: inline-block; vertical-align: -1px; margin: 0 2px; }
+.shadow-note { margin-top: 10px; padding: 10px; border-radius: 10px; background: var(--n0); border: 1px solid var(--n3); display: flex; flex-direction: column; gap: 8px; }
+.shadow-stats { display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; }
+.shadow-stats > div:not(.fine) { display: grid; grid-template-columns: 14px 1fr auto; gap: 8px; align-items: center; }
+.shadow-why summary { cursor: pointer; font-size: 12.5px; color: var(--n8); }
+.shadow-why p { margin: 6px 0 0; font-size: 12px; line-height: 1.5; color: var(--n4); }
+.shadow-why b { color: var(--n6); font-weight: 600; }
+.shadow-diagram { display: block; width: 100%; height: auto; margin-top: 8px; border-radius: 8px; background: var(--n-deep); }
+.shadow-line { font-size: 11.5px; color: var(--n4); margin-top: 3px; }
+.linkish { border: 0; background: none; padding: 0; color: var(--n8); font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.w3-unres { background: rgb(135,191,214); }
+.w3-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.w3-toggle { display: inline-flex; align-items: center; gap: 5px; flex: none; height: 24px; padding: 0 9px; border-radius: 7px; border: 1px solid var(--n3); background: var(--n1); color: var(--n6); font-size: 11.5px; font-weight: 500; }
+.w3-head:hover .w3-toggle { background: var(--n2); color: var(--n8); border-color: rgba(136,192,208,.5); }
+.water3d-legend.min { padding: 5px 6px 5px 12px; }
+.w3-sum { font-size: 11px; color: var(--n4); margin-left: auto; }
+
+/* ---------------- 3D trees ---------------- */
+.veg-toggle { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--n3); background: var(--n0); color: var(--n4); font-size: 12.5px; font-weight: 500; cursor: pointer; }
+.veg-toggle[aria-pressed="true"] { color: #A3BE8C; border-color: rgba(163,190,140,.6); background: rgba(163,190,140,.12); }
+.veg-sw { background: linear-gradient(90deg, rgb(163,191,120), rgb(41,92,51)); }
+.veg-flat { background: rgb(97,148,84); }
+.veg-legend .dim { color: var(--n4); }
+
+/* ---------------- hide the findings panel to see more map ---------------- */
+.open-right { position: absolute; z-index: 4; right: var(--gutter); top: var(--gutter); display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px 0 9px; border-radius: 10px; color: var(--n6); cursor: pointer; }
+.open-right:hover { color: var(--n8); }
+body.right-collapsed { --right-w: 110px; }
+body.right-collapsed .panel-right { display: none; }
+.w3-why summary { cursor: pointer; font-size: 12px; color: var(--n8); }
+.w3-swot { display: flex; flex-direction: column; gap: 4px; padding: 7px 9px; border-radius: 8px; background: rgba(94,129,172,.14); border: 1px solid rgba(136,192,208,.25); }
+.w3-swot b { color: var(--n6); font-weight: 600; }
+.w3-why p { margin: 5px 0 0; font-size: 11.5px; line-height: 1.45; color: var(--n4); }

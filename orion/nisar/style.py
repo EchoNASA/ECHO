@@ -21,9 +21,13 @@ LEGENDS = {
     "hv": {"title": "HV backscatter", "units": "dB", "stops": [[-32, "#000000", "dark"], [-12, "#ffffff", "bright"]],
            "explain": "Cross-polarized return, mostly from scattering inside vegetation canopies. Brighter means "
                       "more leaf/branch volume."},
-    "water": {"title": "Open water", "units": "", "stops": [[1, "#5E81AC", "water"]],
+    "water": {"title": "Open water", "units": "",
+              "stops": [[1, "#5E81AC", "water"], [2, "#6E6378", "dark on a slope: likely radar shadow"]],
               "explain": "Smooth open water reflects the radar away like a mirror, so it looks very dark in HH; "
-                         "this layer marks those pixels."},
+                         "this layer marks those pixels. Where elevation data exists, dark pixels on slopes "
+                         "steeper than 10° (where still water can't rest) are shown separately as likely radar "
+                         "shadow and are not counted as water, unless an independent map (ESA WorldCover) "
+                         "records permanent water there."},
     "fv": {"title": "Flooded vegetation", "units": "", "stops": [[1, "#A3BE8C", "flooded vegetation"]],
            "explain": "Water under plants creates a double bounce (water -> stem -> radar), making HH much "
                       "brighter than in the dry season even though it still looks like forest from above."},
@@ -39,7 +43,7 @@ LEGENDS = {
 }
 
 _CATEGORY_COLOURS = {
-    "water": {1: (0x5E, 0x81, 0xAC)},
+    "water": {1: (0x5E, 0x81, 0xAC), 2: (0x6E, 0x63, 0x78)},
     "fv": {1: (0xA3, 0xBE, 0x8C)},
     "change": {1: (0xD0, 0x87, 0x70), 2: (0x5E, 0x81, 0xAC)},
     "moves": {i: tuple(int(c[j:j + 2], 16) for j in (1, 3, 5)) for i, c in enumerate(
@@ -56,9 +60,11 @@ def _render_gray(data, lo, hi):
     return rgb, alpha
 
 
-def _render_categorical(layer, data):
+def _render_categorical(layer, data, only_codes=None):
     codes = data[0]
     colours = _CATEGORY_COLOURS[layer]
+    if only_codes is not None:
+        colours = {k: v for k, v in colours.items() if k in only_codes}
     rgb = np.zeros((3, *codes.shape), np.uint8)
     alpha = np.zeros(codes.shape, np.uint8)
     for code, (r, g, b) in colours.items():
@@ -85,8 +91,10 @@ def display_range(layer, samples):
     return lo, hi
 
 
-def render(layer, data, mask=None, value_range=None):
-    """data: (bands, H, W) or (H, W). Returns (rgb uint8 (3,H,W), alpha uint8 (H,W))."""
+def render(layer, data, mask=None, value_range=None, only_codes=None):
+    """data: (bands, H, W) or (H, W). Returns (rgb uint8 (3,H,W), alpha uint8 (H,W)).
+    only_codes: categorical layers only; draw just these class codes (e.g. the 3D view drapes only the
+    'likely radar shadow' water class because open water is drawn as a 3D surface instead)."""
     if data.ndim == 2:
         data = data[None, ...]
     spec = LAYERS[layer]
@@ -94,7 +102,7 @@ def render(layer, data, mask=None, value_range=None):
         lo, hi = value_range or spec["range"]
         rgb, alpha = _render_gray(data, lo, hi)
     else:
-        rgb, alpha = _render_categorical(layer, data)
+        rgb, alpha = _render_categorical(layer, data, only_codes)
     if mask is not None:
         if mask.ndim == 3:
             mask = mask[0]

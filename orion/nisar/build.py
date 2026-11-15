@@ -27,6 +27,7 @@ from orion.nisar.explain import Evidence, explain
 from orion.nisar.findings import narrative
 from orion.nisar.moves import MOVES, classify, move_limits
 from orion.nisar.water import water_mask, water_threshold
+from orion.nisar.water_screen import SHADOW_LIKELY, dem_path, load_screen, permanent_water_path
 
 
 @dataclass
@@ -102,14 +103,17 @@ def _water_flag(frac):
     return bool(frac >= 0.5)
 
 
-def _cache_key(dated_paths, selected_dates, omitted_dates, exclude_dates):
+def _cache_key(dated_paths, selected_dates, omitted_dates, exclude_dates, context_paths=()):
     """Identity of everything that can change the output: input file contents (mtime+size) and the processing
     config/code (CHANGE_DB plus every .py file's mtime in this package, so a code edit also invalidates a
-    stale cached summary, not just a changed input file)."""
+    stale cached summary, not just a changed input file). context_paths: optional layers (DEM, permanent water)
+    whose arrival or change must also invalidate the cache."""
     h = hashlib.sha256()
     for d, p in dated_paths:
         st = p.stat()
         h.update(f"{d}:{p.name}:{st.st_mtime_ns}:{st.st_size}".encode())
+    for p in context_paths:
+        h.update(f"{p.name}:{p.stat().st_mtime_ns}:{p.stat().st_size}".encode() if p.exists() else f"{p.name}:-".encode())
     h.update(json.dumps({"selected_dates": selected_dates, "omitted_dates": omitted_dates,
                           "exclude_dates": exclude_dates, "CHANGE_DB": CHANGE_DB}, sort_keys=True).encode())
     for py in sorted(Path(__file__).parent.glob("*.py")):
@@ -147,7 +151,9 @@ def build(aoi_name, data_root=None, selected_dates=None):
         omitted_dates = [d for d in available_dates if d not in selected_dates]
 
     dates = [d for d, _ in dated_paths]
-    cache_key = _cache_key(dated_paths, selected_dates, omitted_dates, exclude_dates)
+    aoi_dir = root / aoi_name
+    cache_key = _cache_key(dated_paths, selected_dates, omitted_dates, exclude_dates,
+                           (dem_path(aoi_dir), permanent_water_path(aoi_dir)))
     summary_path = out_dir / "summary.json"
     if summary_path.exists():
         cached = json.loads(summary_path.read_text())
@@ -173,12 +179,18 @@ def build(aoi_name, data_root=None, selected_dates=None):
     px_km2 = abs(transform.a) * abs(transform.e) / 1e6
     reason_parts = []
 
-    water_km2 = {}
+    water_km2, dark_on_slope_km2 = {}, {}
     hh_db_mean, hv_db_mean = {}, {}
+    # Terrain screen (water_screen.py): where a DEM exists, dark pixels on slopes where still water can't rest
+    # become class 2 "likely radar shadow" and are not counted as water.
+    screen = load_screen(aoi_dir, transform, crs, hh.shape[1:])
     water_masks = []
     for i, d in enumerate(dates):
         thr = water_threshold(hh[i])  # refit per date (Otsu), so water areas are estimates, not one fixed cut
         m = water_mask(hh[i], thr)
+        if screen is not None:
+            m = screen.apply(m)
+            dark_on_slope_km2[d] = round(float((m == SHADOW_LIKELY).sum()) * px_km2, 6)
         water_masks.append(m)
         water_km2[d] = round(float((m == 1).sum()) * px_km2, 6)
         # "water" categorical layer as its own small GeoTIFF; "hh"/"hv" are served straight from the stack COG
@@ -301,8 +313,11 @@ def build(aoi_name, data_root=None, selected_dates=None):
         "moves_pct": moves_pct, "reason": "; ".join(reason_parts) or None,
         "gaps": [[s, e, why] for s, e, why in MISSION_GAPS],
         "provenance": {"selected_dates": selected_dates, "omitted_dates": omitted_dates, "cache_key": cache_key,
-                        "fv_dry_ref": dry_date},
+                        "fv_dry_ref": dry_date,
+                        "water_screen": screen.describe() if screen is not None else None},
     }
+    if screen is not None:
+        summary["dark_on_slope_km2"] = dark_on_slope_km2
     summary["narrative"] = narrative(summary)
     summary_path.write_text(json.dumps(summary, indent=2))
     # No indent/pretty-printing here: this file is machine-served (api.py), never hand-edited, and with
