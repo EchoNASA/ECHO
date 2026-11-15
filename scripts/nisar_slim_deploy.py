@@ -11,6 +11,8 @@
   saved Earthdata login cookie) are skipped.
 Then the bundle manifest (checksums) is rebuilt for the new files.
 """
+import filecmp
+import os
 import shutil
 import subprocess
 import sys
@@ -47,7 +49,22 @@ def cog(src: Path, dst: Path, resample: bool, target_m: float = TARGET_RES_M):
             out.update_tags(**tags)
 
 
-def main(src_root, dst_root):
+def reusable(src: Path, rel: Path, reuse_root):
+    """A previous release's copy of the same file, if it can stand in for a fresh one: converted rasters older than
+    that copy, or byte-identical plain files. Never top-level files (bundle.json, provenance.json are rewritten
+    in place, which would change the previous release through a hard link)."""
+    if reuse_root is None or len(rel.parts) < 2:
+        return None
+    old = Path(reuse_root) / rel
+    if not old.is_file():
+        return None
+    converted = src.suffix == ".tif" and len(rel.parts) == 3 and rel.parts[1] in ("stack", "products")
+    if converted:
+        return old if src.stat().st_mtime <= old.stat().st_mtime else None
+    return old if filecmp.cmp(src, old, shallow=False) else None
+
+
+def main(src_root, dst_root, reuse_root=None):
     src_root, dst_root = Path(src_root), Path(dst_root)
     dst_root.mkdir(parents=True, exist_ok=True)
     for path in sorted(src_root.rglob("*")):
@@ -58,6 +75,11 @@ def main(src_root, dst_root):
             continue
         dst = dst_root / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
+        old = reusable(path, rel, reuse_root)
+        if old is not None:  # hard link: same bytes, no extra disk (neither copy is ever rewritten in place)
+            dst.unlink(missing_ok=True)
+            os.link(old, dst)
+            continue
         in_stack, in_products = rel.parts[1:2] == ("stack",), rel.parts[1:2] == ("products",)
         if path.suffix == ".tif" and len(rel.parts) == 3 and (in_stack or in_products):
             cog(path, dst, resample=in_stack, target_m=DEPLOY_RES_M.get(rel.parts[0], TARGET_RES_M))
@@ -70,4 +92,4 @@ def main(src_root, dst_root):
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:3])
+    main(*sys.argv[1:4])  # src dst [reuse: a previous release folder to hard-link unchanged files from]
