@@ -7,3 +7,5 @@ numpy==2.5.3
 scipy==1.18.1
 scikit-image==0.26.0
 pyproj==3.8.0
+boto3==1.44.3
+Pillow==12.3.0
