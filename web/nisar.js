@@ -301,7 +301,7 @@ function renderLegend() {
     h('p', {}, info.explain || 'No description available.'));
   $('legend').replaceChildren(
     h('div', { class: 'row-between' }, h('span', { class: 'eyebrow' }, `Legend · ${info.title || key}`), h('span', { class: 'mono fine' }, layerUnit(key))),
-    ...legendBody(key), key === 'water' ? shadowExplainer() : null, more, h('hr', { class: 'legend-sep' }), ...driverLegend());
+    ...legendBody(key), ...(key === 'water' ? [shadowExplainer()] : []), more, h('hr', { class: 'legend-sep' }), ...driverLegend());
 }
 function setLayer(key) {
   if (!layerAvailable(key)) return;
@@ -1199,7 +1199,7 @@ function renderCompare() {
   if (spans) parts.push(h('span', { class: 'badge b-est', title: 'A data gap falls between these two passes' }, '⚠ spans data gap'));
   $('between').replaceChildren(...parts);
   // The .between strip is hidden on phones, so the same caveat lives inside the right-hand card too.
-  $('compare-window-note').replaceChildren(...(days ? [h('span', {}, `${fmtShort(a)} → ${fmtShort(b)} · ${days} days. ${caveat}`), spans ? h('span', { class: 'gap-warn' }, '⚠ This window spans a data gap.') : null] : []));
+  $('compare-window-note').replaceChildren(...(days ? [h('span', {}, `${fmtShort(a)} → ${fmtShort(b)} · ${days} days. ${caveat}`), ...(spans ? [h('span', { class: 'gap-warn' }, '⚠ This window spans a data gap.')] : [])] : []));
   setSwipe(state.swipe); updateTimelineMarks();
 }
 function setCompareCompact(on) {
