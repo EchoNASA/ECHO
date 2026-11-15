@@ -94,3 +94,13 @@ def test_api_terrain_absent_or_unknown_aoi_is_404(tmp_path):
     assert client.get("/api/nisar/nepal_gandak/terrain").status_code == 404
     assert client.get("/api/nisar/..%2F..%2Fetc/terrain").status_code == 404
     assert client.get("/api/nisar/not_an_aoi/terrain/abc/1/1/1.png").status_code == 404
+
+
+def test_api_serves_cband_comparison_only_when_built(terrain_root):
+    root, _, _ = terrain_root
+    client = TestClient(create_app(data_root=root))
+    assert client.get(f"/api/nisar/{AOI}/cband").json() is None
+    (root / AOI / "products").mkdir(exist_ok=True)
+    (root / AOI / "products" / "cband_compare.json").write_text('{"burn_km2": 1.5}')
+    assert client.get(f"/api/nisar/{AOI}/cband").json() == {"burn_km2": 1.5}
+    assert client.get("/api/nisar/..%2F..%2Fetc/cband").status_code == 404

@@ -662,6 +662,12 @@ def create_app(
         return Response((d / "products" / "veg3d" / idx["file"]).read_bytes(), media_type="application/octet-stream",
                         headers={"Cache-Control": "public, max-age=31536000, immutable", "Content-Encoding": "gzip"})
 
+    # ---- Different frequency, same ground (scripts/nisar_cband_compare.py: NISAR L-band vs Sentinel-1 C-band) ----
+    @app.get("/api/nisar/{aoi}/cband")
+    def cband(aoi: str):
+        path = terrain_dir(aoi) / "products" / "cband_compare.json"
+        return json.loads(path.read_text()) if path.exists() else None  # null, not 404: absence is normal
+
     if web_dir is not None and Path(web_dir).is_dir():
         app.mount("/", StaticFiles(directory=str(web_dir), html=True), name="web")
 

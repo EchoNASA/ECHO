@@ -143,6 +143,27 @@ test('peak water and story steps come only from real summary values', async () =
   assert.deepEqual(storySteps({ water_km2: { '2026-06-12': 5 } }), { before: null, peak: '2026-06-12', after: null });
 });
 
+test('story pair brackets the event, fire ends at peak HV drop, else largest window', async () => {
+  const { storyPair, headlineChange, driverGroupsOf } = await helpers();
+  const dates = ['2026-07-03', '2026-07-15', '2026-07-27', '2026-10-19'];
+  const changes = [
+    { date_a: '2026-07-03', date_b: '2026-07-15', inc_km2: 1, dec_km2: 1 },
+    { date_a: '2026-07-15', date_b: '2026-07-27', inc_km2: 2, dec_km2: 2 },
+    { date_a: '2026-07-27', date_b: '2026-10-19', inc_km2: 50, dec_km2: 9 },
+  ];
+  assert.deepEqual(storyPair({ dates }, '2026-07-16', 'flood'), ['2026-07-15', '2026-07-27']);
+  assert.deepEqual(storyPair({ dates, burn_km2: { '2026-07-27': 5, '2026-10-19': 90 } }, '2026-07-16', 'fire'), ['2026-07-15', '2026-10-19']);
+  assert.deepEqual(storyPair({ dates, changes }, null, 'ice'), ['2026-07-27', '2026-10-19']);
+  assert.deepEqual(storyPair({ dates, changes }, '2020-01-01', 'ice'), ['2026-07-27', '2026-10-19']); // event before data
+  assert.equal(storyPair({ dates: ['2026-07-03'] }, null, 'ice'), null);
+  assert.equal(headlineChange({ changes }, '2026-07-20').date_a, '2026-07-15');
+  assert.equal(headlineChange({ changes }, null).date_a, '2026-07-27');
+  const g = driverGroupsOf({ harvest: 2, 'crop growth': 3, uncertain: 10, flooding: 1, mystery: 4, 'biomass loss': 0 },
+    [{ key: 'water', label: 'W', drivers: ['flooding'] }, { key: 'people', label: 'P', drivers: ['crop growth', 'harvest'] }, { key: 'forest', label: 'F', drivers: ['biomass loss'] }]);
+  assert.deepEqual(g.groups.map(x => [x.key, x.km2]), [['water', 1], ['people', 5], ['other', 4]]);
+  assert.equal(g.uncertain, 10); assert.equal(g.total, 20);
+});
+
 test('regions are ordered by area with stable ids; uncertain stays uncertain', async () => {
   const { regionList, driverOf } = await helpers();
   const fc = { features: [
@@ -221,7 +242,7 @@ test('compare chips insert one disabled gap chip between passes spanning an outa
 test('outlines start off for the default per-date HH layer and Explore in Dance turns them on after setLayer', () => {
   const src = fs.readFileSync(path.join(root, 'nisar.js'), 'utf8');
   assert.match(src, /layer: 'hh', date: null, outlines: false,/);
-  assert.match(src, /setLayer\('hh'\); setOutlines\(true\);/);
+  assert.match(src, /setLayer\(layerAvailable\(layer\) \? layer : 'hh'\); setOutlines\(layer === 'hh'\);/);
   assert.doesNotMatch(src, /setOutlines\(true\); setLayer\('hh'\);/);
 });
 

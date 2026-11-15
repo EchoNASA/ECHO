@@ -1,42 +1,76 @@
-# Dancing with the SARs — NASA Space Apps 2026
+# ECHO · Dancing with the SARs (NASA Space Apps 2026)
 
-An open-source, interactive app that uses **NISAR** radar data (NASA–ISRO) to show how Earth's surface "dances":
-flood pulses, debris from a Himalayan ice-rock collapse, flooded forests, and crop cycles — with the physics behind
-each change and an honest "what radar can't tell us" for each place.
+An open-source, interactive app that uses **NISAR** L-band radar (NASA–ISRO) to show how Earth's surface changes
+over a season, in five real places, through cloud, smoke and night:
 
-Challenge: [Dancing with the SARs](https://www.spaceappschallenge.org/2026/challenges/dancing-with-the-sars/)
-(NASA Space Apps Challenge, Nov 14–15 2026). Project name to be decided by the team at kickoff.
+| # | Place | What changed | NISAR passes |
+|---|---|---|---|
+| 1 | Gandak / Narayani river, Nepal–India | Monsoon flood, flooded vegetation, crop cycles | 11 (6 analysed) |
+| 2 | Rasuwa, Nepal | Rock-ice avalanche / debris, radar shadow in a Himalayan valley | 10 |
+| 3 | Crosswhite Fire, Oregon, USA | Forest canopy loss after a wildfire (HV drop) | 10 (9 analysed) |
+| 4 | Hayli Gubbi, Ethiopia | Surface change across the Nov 2025 eruption | 4 |
+| 5 | Khumbu Glacier, Nepal | Seasonal snow and ice change below Everest | 4 |
 
-## Status
+Challenge: [Dancing with the SARs](https://www.spaceappschallenge.org/2026/challenges/dancing-with-the-sars/).
 
-Planning complete; implementation starts at the hackathon (H0, Sat Nov 14 2026). Nothing in `orion/nisar/` exists yet.
+## What's in the app
+
+- **Dance tab**: a map that plays every pass in order (HH, HV, water mask, flooded vegetation, possible burn scar,
+  change, per-pixel "Dance Card" moves), a side-by-side compare of two dates, change regions with a proposed driver
+  and its evidence, a click-anywhere brightness time series (CSV download), and a **3D terrain view** for all five
+  places (bare-earth FABDEM), with 3D water surfaces and measured tree heights in Gandak, Rasuwa and Crosswhite.
+- **Story tab**: how radar sees change (six physical rules, each linked to a layer); one chapter per place, with a
+  real before/after swipe, the season's numbers, proposed natural and human drivers, the full-season synthesis, and
+  what radar *cannot* tell us there; then cross-place sections on natural vs human drivers, limits, what NISAR makes
+  possible next, and every data source.
+
+Every sentence on the Story tab is tagged **Measured** (computed from NISAR), **Reported** (linked source) or
+**Hypothesis** (our reading, could be wrong). Driver labels come from deterministic physics rules
+(`orion/nisar/explain.py`), never from a language model; anything the rules can't decide stays "uncertain".
+
+## Run it
+
+```bash
+uv sync                                    # Python 3.12
+ECHO_BUNDLE_ROOT=data/nisar ECHO_DATA_MODE=real ECHO_WEB_DIR=web \
+  uv run uvicorn orion.nisar.serve:app --host 127.0.0.1 --port 8020
+# open http://127.0.0.1:8020/
+```
+
+`data/` is not in git. To rebuild it you need a free [Earthdata Login](https://urs.earthdata.nasa.gov/) in
+`~/.netrc` (never commit it), then for each place:
+
+```bash
+export PYTHONPATH=.
+uv run python scripts/nisar_fetch_all.py                     # NISAR L2 GCOV from ASF DAAC -> data/nisar/<aoi>/stack
+uv run python -c "from orion.nisar.context import fetch_worldcover; fetch_worldcover('<aoi>')"
+uv run python scripts/nisar_build_terrain.py <aoi>           # FABDEM + WorldCover water/snow for the shadow screen
+uv run python -c "from orion.nisar.build import build; build('<aoi>')"   # water, change, drivers, burn, moves
+uv run python -c "from orion.nisar import water3d; water3d.build('data/nisar/<aoi>')"
+uv run python scripts/nisar_build_vegetation.py <aoi>        # canopy height, cross-checked against UMD GLAD
+uv run python scripts/nisar_make_real_bundle.py --output-root data/nisar
+```
+
+Tests: `uv run pytest tests/nisar -m "not slow" -q` and `node --test web/`.
 
 ## Where things are
 
 | Path | What |
 |---|---|
-| `plan.md` | One-page project overview: objectives → features, study areas, team, timeline |
+| `orion/nisar/` | Pipeline (reader, stack, water, change, explain, moves, build, findings, terrain, water3d, vegetation) and the FastAPI app (`api.py`) |
+| `orion/nisar/config.py` | Study areas, analysis cohorts, thresholds (single source of truth) |
+| `web/` | The app: `nisar.js` (Dance + Story), `story_content.js` (Story copy; numbers are never hard-coded there), `common.js` |
+| `scripts/` | Fetch, terrain, vegetation and bundle builders |
 | `docs/challenge.md` | Challenge text and requirements R1–R15 |
-| `docs/superpowers/plans/` | Build plan: roadmap + 5 phase plans (test-first tasks) |
-| `docs/superpowers/research/` | Research plan for the 4-person research team (H0–H3 gate) |
-| `docs/research/decisions.md` | Gate decisions and thresholds (filled at the event) |
-| `docs/aoi_event_coverage_2026-11-13.md`, `docs/nisar_coverage_2026-11-13.md`, `docs/aoi_previews/` | Study-area data checks |
-| `docs/spaceapps_rules_2026.md` | Event rules relevant to us |
-| `docs/DEPLOYMENT_STUDY.md`, `docs/research/student_mode_novelty_study.md` | Supporting studies |
-| `orion/` | Reused ORION helpers: config, SQLite DB, hash-chained ledger, SAR/tiling utilities, change-mask components, Sentinel-2 search |
-| `web/` | ORION's UI look (styles, vendored MapLibre) — the Dance and Story tabs are built on it |
+| `docs/plans/` | 3D terrain design and measured results |
 
-## Setup
+## Data (all free and open)
 
-```bash
-uv sync                      # Python 3.12, see pyproject.toml
-uv run python -m orion -h    # CLI host; `orion nisar …` commands are added during the event
-```
-
-NISAR data needs a free [Earthdata Login](https://urs.earthdata.nasa.gov/) in `~/.netrc` (never commit it).
+NISAR L2 GCOV (NASA–ISRO, via ASF DAAC) is the measurement. Context only: ESA WorldCover 2021, FABDEM (Univ. of
+Bristol), Copernicus DEM GLO-30, Meta/WRI canopy height, UMD GLAD forest height 2019, Copernicus Sentinel-2 (flood
+check-point candidates only).
 
 ## Credits
 
-Builds on ORION (earlier team project; only its generic helpers and UI look are reused). Data: NASA/JPL & ISRO NISAR
-(ASF DAAC, ISRO Bhoonidhi), OPERA, ESA WorldCover, Copernicus Sentinel-2, GHSL. Planning documents were drafted with AI
-assistance (Claude, GPT); usage is logged privately for the submission's SI field.
+Builds on ORION (an earlier team project: generic helpers and UI look). Code and documents were written with AI
+assistance (Claude Code, pi/GPT) and reviewed by the team; usage is logged for the submission's AI disclosure.

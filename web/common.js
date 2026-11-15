@@ -79,6 +79,45 @@ export function storySteps(summary) {
   return { before: i > 0 ? entries[i - 1][0] : null, peak: peak.date, after: i < entries.length - 1 ? entries.at(-1)[0] : null };
 }
 
+/** Largest {date, value} in a {date: number} series, or null. */
+export function peakOf(series) {
+  const e = Object.entries(series || {}).filter(([d, v]) => validDate(d) && isNum(v));
+  if (!e.length) return null;
+  const [date, value] = e.reduce((best, x) => (x[1] > best[1] ? x : best));
+  return { date, value };
+}
+/** The change window (summary.changes entry) to headline: the one spanning `event` if any, else the largest. */
+export function headlineChange(summary, event) {
+  const ch = (summary?.changes || []).filter(c => validDate(c.date_a) && validDate(c.date_b) && isNum(c.inc_km2) && isNum(c.dec_km2));
+  if (!ch.length) return null;
+  return (validDate(event) && ch.find(c => c.date_a < event && event <= c.date_b))
+    || ch.reduce((best, c) => (c.inc_km2 + c.dec_km2 > best.inc_km2 + best.dec_km2 ? c : best));
+}
+/** Before/after passes for a Story swipe: the passes bracketing `event` (for a fire, "after" is the pass with the
+  * most HV drop), else the headline change window, else first/last analysed pass. */
+export function storyPair(summary, event, kind) {
+  const dates = [...new Set((summary?.dates || []).filter(validDate))].sort();
+  if (dates.length < 2) return null;
+  const i = validDate(event) ? dates.findIndex(d => d >= event) : -1;
+  if (i > 0) {
+    const burn = kind === 'fire' ? peakOf(summary?.burn_km2) : null;
+    return [dates[i - 1], burn && burn.date > dates[i - 1] ? burn.date : dates[i]];
+  }
+  const c = headlineChange(summary, null);
+  return c ? [c.date_a, c.date_b] : [dates[0], dates.at(-1)];
+}
+/** summary.driver_km2 folded into groups ([{key, label, drivers}]); anything unlisted (bar "uncertain") goes to "other". */
+export function driverGroupsOf(driverKm2, groups) {
+  const km2 = Object.fromEntries(Object.entries(driverKm2 || {}).filter(([, v]) => isNum(v) && v > 0));
+  const listed = new Set(groups.flatMap(g => g.drivers));
+  const out = groups.map(g => ({ key: g.key, label: g.label, parts: g.drivers.filter(d => km2[d]).map(d => [d, km2[d]]) }));
+  const other = Object.keys(km2).filter(d => !listed.has(d) && d !== 'uncertain').map(d => [d, km2[d]]);
+  if (other.length) out.push({ key: 'other', label: 'Other', parts: other });
+  for (const g of out) g.km2 = g.parts.reduce((s, [, v]) => s + v, 0);
+  const uncertain = km2.uncertain || 0, known = out.reduce((s, g) => s + g.km2, 0);
+  return { groups: out.filter(g => g.km2 > 0), uncertain, known, total: known + uncertain };
+}
+
 export function explanationOf(feature) {
   let e = feature?.properties?.explanation;
   if (typeof e === 'string') { try { e = JSON.parse(e); } catch { e = null; } }

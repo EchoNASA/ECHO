@@ -222,8 +222,8 @@
   <section data-screen="story" aria-label="Story" class="story" hidden>
     <div class="story-inner">
       <section class="hero">
-        <div class="hero-l"><div id="hero-eyebrow" class="eyebrow c8">Radar data · source unverified</div><h1>Follow the<br>observations.</h1></div>
-        <div class="hero-r"><p>Cameras need sunlight and clear skies. Radar brings its own light. NISAR sends microwave pulses through cloud, rain and night, and listens for the echo. When the ground changes, the echo changes.</p>
+        <div class="hero-l"><div id="hero-eyebrow" class="eyebrow c8">Radar data · source unverified</div><h1>Earth, seen<br>through its echo.</h1></div>
+        <div class="hero-r"><p>Cameras need sunlight and clear skies. Radar brings its own light. NISAR, the joint NASA–ISRO satellite, sends microwave pulses through cloud, smoke, rain and night, and listens for the echo. When the ground changes, the echo changes. This is the story of five places whose echo changed: a flood, a mountain hazard, a wildfire, a volcano and a glacier.</p>
           <div class="row-gap"><button id="story-cta" class="btn btn-p lg" type="button" hidden></button><a href="#key" class="btn lg">How to read this</a></div></div>
       </section>
       <figure class="hero-fig">
@@ -242,6 +242,12 @@
         </svg>
         <figcaption><span class="mono cap-cam">WHAT A CAMERA SEES · CLOUD</span><span class="mono dim">ILLUSTRATION, NOT DATA</span><span class="mono cap-radar">WHAT RADAR SEES · WATER IS DARK</span></figcaption>
       </figure>
+      <div id="story-stats" class="story-stats" aria-label="This story in numbers"></div>
+      <section id="primer" class="primer" aria-labelledby="primer-h">
+        <div class="key-head"><div><div class="eyebrow">Before we start</div><h2 id="primer-h">How radar sees change</h2></div>
+          <p>NISAR records two echoes per pass: HH (sent and received horizontally) and HV (sent horizontally, returned vertically). Each surface answers in its own way, and every layer in this app is built on one of these six rules.</p></div>
+        <div id="primer-cards" class="primer-grid"></div>
+      </section>
       <section id="key" class="key">
         <div class="key-head"><div><div class="eyebrow">How to read this story</div><h2>Three kinds of statement, never mixed</h2></div>
           <p>Every sentence in a chapter wears one of these styles, so you always know what the radar showed and what is our reading of it.</p></div>
@@ -251,7 +257,30 @@
           <div class="key-card c-hyp"><span class="tag c15">? HYPOTHESIS</span><p>What we think explains the change. Could be wrong. Dashed frame.</p></div>
         </div>
       </section>
+      <nav id="story-nav" class="story-nav" aria-label="Chapters"></nav>
       <div id="story-cards" class="chapters"></div>
+      <section class="xsec" aria-labelledby="drivers-h">
+        <div class="key-head"><div><div class="eyebrow">Across all five places</div><h2 id="drivers-h">Natural or human?</h2></div>
+          <p>The radar cannot see people, but it can see what they do. Crops greening up and being harvested change the HV echo on cropland on a farming calendar, while floods, fire and ice follow their own. Each bar is the changed area in one place, coloured by the proposed driver; grey hatching is what we refuse to guess.</p></div>
+        <div id="drivers-rows" class="xdrv-rows"></div>
+        <div id="drivers-key" class="drv-key mono fine"></div>
+      </section>
+      <section class="xsec" aria-labelledby="limits-h">
+        <div class="key-head"><div><div class="eyebrow">Honesty section</div><h2 id="limits-h">What the radar cannot tell us</h2></div>
+          <p>An echo is evidence, not an answer. These are the limits that apply everywhere in this story; each chapter lists its own as well.</p></div>
+        <div id="limits-cards" class="limits-grid"></div>
+      </section>
+      <section class="xsec" aria-labelledby="next-h">
+        <div class="key-head"><div><div class="eyebrow">Looking ahead</div><h2 id="next-h">What NISAR makes possible next</h2></div>
+          <p id="next-intro"></p></div>
+        <div id="next-cards" class="next-grid"></div>
+      </section>
+      <section class="xsec" aria-labelledby="sources-h">
+        <div class="key-head"><div><div class="eyebrow">Data &amp; methods</div><h2 id="sources-h">Free, open data, all of it</h2></div>
+          <p>NISAR is the measurement. Every other dataset only adds context (land cover, terrain, tree height) and is named wherever it is used. Every source below is free to download, and the processing code is open source.</p></div>
+        <div id="sources-list" class="sources"></div>
+      </section>
+      <section id="story-team" class="xsec team" hidden><div class="eyebrow">The team</div><h2 id="team-title"></h2><p id="team-text"></p></section>
       <section id="story-later" class="later" hidden><div class="rule-head"><span class="eyebrow">Coming later</span><i></i></div><div id="later-cards" class="later-grid"></div></section>
       <footer class="story-foot"><div id="story-foot-text">Data source unverified. A change happened somewhere between two passes. Areas are estimates; colours show proposed causes, not confirmed ones.</div><div class="mono">NASA SPACE APPS 2026 · DANCING WITH THE SARS</div></footer>
     </div>
