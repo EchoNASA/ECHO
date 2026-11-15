@@ -90,10 +90,11 @@ def test_serve_eager_startup_fails_fast_on_bad_bundle(monkeypatch, tmp_path):
 
 
 def test_real_r2_load_is_background_retryable_and_single_worker(monkeypatch, tmp_path):
+    import asyncio
     import threading
     import time
 
-    from orion.nisar import r2_bundle, serve
+    from orion.nisar import r2_bundle
 
     monkeypatch.setenv("ECHO_DATA_MODE", "real")
     monkeypatch.setenv("ECHO_BUNDLE_ROOT", str(tmp_path / "real"))
@@ -108,11 +109,21 @@ def test_real_r2_load_is_background_retryable_and_single_worker(monkeypatch, tmp
     attempts = []
 
     class Metadata:
+        mode = "real"
+        synthetic = False
         dataset_version = "verified-version"
 
-    class FakeProvider:
-        def dataset(self):
-            return {"dataset_id": "real", "dataset_version": "verified-version", "mode": "real"}
+        def to_dict(self):
+            return {
+                "dataset_id": "real",
+                "dataset_version": self.dataset_version,
+                "mode": self.mode,
+            }
+
+    class FakeBundle:
+        metadata = Metadata()
+        aoi_records = []
+        manifest = {}
 
     def download(_destination):
         attempts.append(1)
@@ -120,36 +131,43 @@ def test_real_r2_load_is_background_retryable_and_single_worker(monkeypatch, tmp
         if len(attempts) == 1:
             raise OSError("temporary R2 failure")
         assert release.wait(timeout=2)
-        return type("Bundle", (), {"metadata": Metadata()})()
+        return FakeBundle()
 
     monkeypatch.setattr(r2_bundle, "download_real_bundle", download)
-    monkeypatch.setattr(serve, "RealProvider", lambda _bundle: FakeProvider())
 
     app = create_serving_app()
     routes = {route.path: route.endpoint for route in app.routes if hasattr(route, "endpoint")}
     health = routes["/healthz"]
     ready = routes["/readyz"]
 
-    for callback in app.router.on_startup:
-        callback()
-    assert entered.wait(timeout=1)
+    async def exercise_lifespan():
+        async with app.router.lifespan_context(app):
+            assert entered.wait(timeout=1)
+            assert health() == {"status": "ok"}
+            assert ready().status_code == 503
 
-    assert health() == {"status": "ok"}
-    pending = ready()
-    assert pending.status_code == 503
+            deadline = asyncio.get_running_loop().time() + 2
+            while len(attempts) < 2 and asyncio.get_running_loop().time() < deadline:
+                time.sleep(0.01)
+            assert len(attempts) == 2
+            assert ready().status_code == 503
 
-    # Repeated startup hooks cannot create a second downloader thread.
-    for callback in app.router.on_startup:
-        callback()
-    deadline = time.monotonic() + 2
-    while len(attempts) < 2 and time.monotonic() < deadline:
-        time.sleep(0.01)
-    assert len(attempts) == 2
-    assert ready().status_code == 503
+            release.set()
+            deadline = asyncio.get_running_loop().time() + 2
+            result = ready()
+            while not isinstance(result, dict) and asyncio.get_running_loop().time() < deadline:
+                time.sleep(0.01)
+                result = ready()
+            assert result["status"] == "ready"
+            assert result["dataset_version"] == "verified-version"
 
-    release.set()
-    deadline = time.monotonic() + 2
-    while not isinstance(ready(), dict) and time.monotonic() < deadline:
-        time.sleep(0.01)
-    assert ready()["status"] == "ready"
-    assert ready()["dataset_version"] == "verified-version"
+        # A second lifespan must not start a duplicate loader after readiness.
+        async with app.router.lifespan_context(app):
+            time.sleep(0.05)
+            assert len(attempts) == 2
+            assert ready()["status"] == "ready"
+
+    try:
+        asyncio.run(exercise_lifespan())
+    finally:
+        release.set()

@@ -23,6 +23,7 @@ import logging
 import os
 import threading
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from orion.nisar.api import create_app
@@ -153,20 +154,19 @@ def create_serving_app():
         bundle = Bundle.load(bundle_root)
         deferred.install(DemoProvider(bundle))
 
-    # Mount the frontend if the configured directory exists.
-    web_dir = Path(web_dir_str).resolve()
-
-    app = create_app(
-        web_dir=web_dir if web_dir.is_dir() else None,
-        provider=deferred,
-    )
-
+    lifespan = None
     if data_mode == "real" and os.environ.get("ECHO_REAL_SOURCE", "").lower() != "local":
         def run_loader():
+            log.info("Starting real bundle validation/loading from %s", bundle_root)
             delay = 1
             while True:
                 try:
-                    deferred.install(load_real_provider())
+                    provider = load_real_provider()
+                    deferred.install(provider)
+                    log.info(
+                        "Published verified real dataset version %s",
+                        provider.dataset().get("dataset_version"),
+                    )
                     return
                 except Exception as exc:
                     deferred.fail(exc)
@@ -177,7 +177,6 @@ def create_serving_app():
                     time.sleep(delay)
                     delay = min(delay * 2, 60)
 
-        @app.on_event("startup")
         def start_dataset_loader():
             with deferred._lock:
                 if deferred._worker_started:
@@ -188,6 +187,21 @@ def create_serving_app():
                 name="echo-r2-bundle-loader",
                 daemon=True,
             ).start()
+
+        @asynccontextmanager
+        async def lifespan(_app):
+            start_dataset_loader()
+            yield
+
+    # Mount the frontend if the configured directory exists. Pass the R2
+    # loader as the app's ASGI lifespan so it cannot be detached from startup.
+    web_dir = Path(web_dir_str).resolve()
+
+    app = create_app(
+        web_dir=web_dir if web_dir.is_dir() else None,
+        provider=deferred,
+        lifespan=lifespan,
+    )
 
     app.state.dataset_status = deferred.status
     return app

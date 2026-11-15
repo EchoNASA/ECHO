@@ -257,6 +257,7 @@ def create_app(
     web_dir: Optional[Path | str] = None,
     *,
     provider: Optional[DatasetProvider] = None,
+    lifespan=None,
 ) -> FastAPI:
     """Create FastAPI application backed by a DatasetProvider."""
     if provider is None:
@@ -268,7 +269,11 @@ def create_app(
         else:
             provider = LegacyDirectoryProvider(root_path)
 
-    app = FastAPI(title="Dancing with the SARs — NISAR app", docs_url="/api/docs")
+    app = FastAPI(
+        title="Dancing with the SARs — NISAR app",
+        docs_url="/api/docs",
+        lifespan=lifespan,
+    )
 
     @app.middleware("http")
     async def add_dataset_headers(request, call_next):
