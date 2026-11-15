@@ -5,7 +5,7 @@ import {
   snapToPass, nextPassEstimate, swipeDelta, compareChips,
   asList, provenanceOf, changePairOf, pairSpansGap, spotErrorMessage,
   bboxBounds, bboxRing, checkpointsOf, checkpointEvidenceLine, checkpointVerdict, fmtDeltaDb, verdictLabel,
-  checkpointBadge, checkpointRealCheckLine, peakOf, headlineChange, storyPair, driverGroupsOf,
+  checkpointBadge, checkpointRealCheckLine, checkpointRadarLine, checkpointOpticalLine, peakOf, headlineChange, storyPair, driverGroupsOf,
 } from './common.js';
 import { PLACES, PRIMER, DRIVER_GROUPS, NEXT_INTRO, LIMITS_ALL, SOURCES, TEAM } from './story_content.js';
 import { renderChart, renderWaterChart } from './chart.js';
@@ -60,7 +60,7 @@ const state = {
   layer: 'hh', date: null, outlines: false, comparing: false, compareLayer: 'hh', compareDate: null, swipe: 50,
   view: 'findings', toastKey: null, toastTimer: null, terrain: null, view3d: false, exag: 1, water3d: null, water3dCache: new Map(), shadowWhyOpen: false, veg: null, vegOn: false, vegMesh: null,
   loaded: new Set(), preloading: false, preloadTotal: 0, na: new Set(), labels: [], radarSeq: 0, ranges: {}, synth: {}, folds: new Set(),
-  spotCollapsed: false, attribution: null, storyKey: null, storyRefs: new Map(), storyStatic: false, storyTerrain: {}, storyCband: {}, compareCompact: false,
+  spotCollapsed: false, attribution: null, storyKey: null, storyRefs: new Map(), storyStatic: false, storyTerrain: {}, storyCband: {}, storyFire: {}, compareCompact: false,
   checkpoints: [], cpOn: true, cpSelected: null, cpMarkers: [], seriesCp: null, spotPending: null,
 };
 const provenance = () => provenanceOf(state.dataset);
@@ -412,8 +412,10 @@ function updateTimelineMarks() {
   if (win && range) { win.style.left = `${trackPct(range[0])}%`; win.style.width = `${trackPct(range[1]) - trackPct(range[0])}%`; win.title = state.comparing ? '' : 'Evidence window: the two passes this region was measured between'; }
   $('pass-no').textContent = i >= 0 ? `Pass ${i + 1} of ${state.dates.length} · UTC` : '';
   $('selected-date').textContent = state.date ? fmtDate(state.date) : 'No dates loaded';
-  const w = state.summary?.water_km2?.[state.date];
+  const w = state.summary?.water_km2?.[state.date], noWater = state.summary?.water_rules === false;
+  const burn = state.summary?.burn_km2?.[state.date];
   $('pass-water').textContent = state.comparing && state.compareDate ? `L ${fmtShort(state.date)} · R ${fmtShort(state.compareDate)}`
+    : noWater ? (isNum(burn) && burn > 0 ? `forest HV drop ${fmt(burn)} km² est.` : 'water not estimated here')
     : isNum(w) ? `water ${fmt(w)} km² est.` : state.summary ? 'water — no estimate' : 'raw radar · findings pending';
 }
 function selectDate(date) {
@@ -1613,7 +1615,28 @@ async function loadSpot(lon, lat, feature, opts = {}) {
 // Candidate places (from preview images, not from this app's own logic) where the user can look at the
 // app's water / change layers and the spot chart to see whether the app finds the same thing.
 // Source: aoi.checkpoints (see checkpointsOf() in common.js for the accepted shape).
+const CP_IMG = { s2_before: 'Sentinel-2 · before', s2_after: 'Sentinel-2 · after', radar_before: 'NISAR · before', radar_after: 'NISAR · after' };
+/** Real images of one check point box (built by scripts/nisar_build_checkpoints.py): Sentinel-2 before/after on top,
+  * NISAR before/after below, same box, plus both measurements and the optical verdict. null when not built. */
+function cpVisual(aoi, c) {
+  const imgs = c.images && typeof c.images === 'object' ? c.images : null;
+  if (!imgs) return null;
+  const fire = c.kind === 'burn', layer = String(c.radar?.layer || 'hh').toUpperCase();
+  const fig = key => validDate(imgs[key]) ? h('figure', { class: 'cpv-fig' },
+    h('img', { src: `${BASE}/${encodeURIComponent(aoi.name)}/checkpoints/${encodeURIComponent(c.id)}/${key}.png`, alt: `${CP_IMG[key]} ${fmtDate(imgs[key])}`, loading: 'lazy' }),
+    h('figcaption', { class: 'mono' }, `${key.startsWith('s2') ? (fire ? 'S2 SWIR' : 'S2') : `NISAR ${layer}`} · ${fmtDate(imgs[key])}`)) : h('figure', { class: 'cpv-fig cpv-none' }, h('span', { class: 'mono fine' }, 'no clear scene'));
+  const ov = c.optical_verdict, ob = ov ? checkpointBadge(ov) : null;
+  return h('div', { class: 'cpv' },
+    h('div', { class: 'cpv-grid' }, ['s2_before', 's2_after', 'radar_before', 'radar_after'].map(fig)),
+    h('div', { class: 'cpv-lines' },
+      checkpointRadarLine(c) ? h('div', {}, h('span', { class: 'cpv-k mono' }, 'RADAR'), h('span', {}, checkpointRadarLine(c))) : null,
+      checkpointOpticalLine(c) ? h('div', {}, h('span', { class: 'cpv-k mono' }, 'OPTICAL'), h('span', {}, checkpointOpticalLine(c))) : null,
+      ob ? h('div', {}, h('span', { class: 'cpv-k mono' }, 'OPTICAL VERDICT'), h('span', {}, h('span', { class: `badge ${ob.cls}` }, ob.text), ' ', c.optical_label || '')) : null),
+    h('p', { class: 'fine dim' }, fire ? 'Sentinel-2 false colour (SWIR, NIR, red): healthy forest is green, fresh burn scar is red-brown. ' : 'Sentinel-2 true colour. ',
+      'Sentinel-2 is an optical satellite (a different satellite): it needs clear skies, NISAR does not. Each pair uses the clearest scene before and after.'));
+}
 const CP_NOTE = 'Candidate from preview images — use these views to see whether the app’s own water/change logic finds it. If the spot chart shows the drop but the water/change layers don’t, it’s an app-logic issue; if the chart shows no drop, it’s a data issue.';
+const CP_NOTE_AUTO = 'Picked automatically: the boxes where NISAR’s change for this event is densest. The optical check is independent: if Sentinel-2 sees the same change, two very different sensors agree; if it does not, the radar may be seeing something optical can’t (wetness, roughness, under-canopy change) or a false alarm.';
 const CP_MAP_IDS = ['cp-fill', 'cp-line', 'cp-sel-line', 'cp-pin', 'cp-sel-pin'];
 const cpById = id => state.checkpoints.find(c => c.id === id) || null;
 function drawCheckpoints() {
@@ -1702,6 +1725,14 @@ function cpChangeNote(c) {
   if (!pair) return `The change layer’s date pair is not reported, so it cannot be confirmed to cover ${want}.`;
   return pair[0] === a && pair[1] === b ? `The change layer covers ${want}.` : `Change layer covers ${fmtShort(pair[0])}→${fmtShort(pair[1])}, not ${want}.`;
 }
+/** Side-by-side of the check point's radar pair, on the layer that shows its kind of change. */
+function cpShowPair(c) {
+  const { date_a: a, date_b: b } = c.radar, layer = c.kind === 'burn' && layerAvailable('burn') ? 'burn' : c.radar.layer;
+  if (!state.dates.includes(a) || !state.dates.includes(b)) { toast('warn', `${fmtDate(a)} or ${fmtDate(b)} is not a pass in this dataset.`); return; }
+  setLayer(layer);
+  if (layer === 'burn') { if (state.comparing) toggleCompare(false); selectDate(b); return; } // burn is already "since the first pass"
+  toggleCompare(true, { left: a, right: b, layer });
+}
 function cpShowChange(c) {
   if (!layerAvailable('change')) { toast('info', 'The change layer is not available for this area yet.'); return; }
   setLayer('change');
@@ -1732,11 +1763,13 @@ function renderCpCard() {
       h('button', { type: 'button', class: 'ibtn sm', 'aria-label': 'Close check card', onclick: () => selectCheckpoint(null) }, svgIcon('M6 6l12 12M18 6L6 18', { size: 13, width: 2 }))),
     h('div', { class: 'row-gap' }, (b => h('span', { class: `badge ${b.cls}` }, b.text))(checkpointBadge(c.status)), h('span', { class: 'badge b-est' }, 'Estimate'),
       c.country ? h('span', { class: 'mono fine' }, c.country) : null),
+    cpVisual(state.aoi, c),
     facts.length ? h('div', { class: 'cp-facts' }, facts.map(([k, v]) => h('div', {}, h('span', { class: 'k' }, k), h('span', { class: 'mono' }, v)))) : null,
     typeof ev.note === 'string' && ev.note ? h('p', { class: 'cp-text' }, ev.note) : null,
     checkpointRealCheckLine(c) ? h('p', { class: 'cp-text' }, h('strong', {}, checkpointRealCheckLine(c))) : null,
     h('div', { class: 'cp-actions' },
-      btn(dates ? `Water: ${fmtShort(dates[0])} vs ${fmtShort(dates[1])}` : 'Water layer', () => cpShowWater(c), waterWhy, waterWhy, true),
+      dates ? btn(`Water: ${fmtShort(dates[0])} vs ${fmtShort(dates[1])}`, () => cpShowWater(c), waterWhy, waterWhy, true)
+        : c.radar ? btn(`${CODES[c.kind === 'burn' && layerAvailable('burn') ? 'burn' : c.radar.layer] || 'HH'}: ${fmtShort(c.radar.date_a)} vs ${fmtShort(c.radar.date_b)}`, () => cpShowPair(c), false, '', true) : null,
       btn(change ? `Change ${fmtShort(change[0])}→${fmtShort(change[1])}` : 'Change layer', () => cpShowChange(c), changeWhy, changeWhy),
       btn('Spot chart at point', () => cpOpenSpot(c), false, '')),
     changeNote ? h('p', { class: `cp-text${/not /.test(changeNote) ? ' gap-warn' : ''}` }, changeNote) : null,
@@ -1744,7 +1777,7 @@ function renderCpCard() {
     c.recoveryDate ? h('p', { class: 'cp-text' }, h('strong', {}, 'Recovery check: '), `${fmtDate(c.recoveryDate)}${state.dates.includes(c.recoveryDate) ? ' (a pass here; step to it on the timeline)' : ' (not a pass in this dataset)'}`) : null,
     typeof c.source === 'string' && c.source ? h('p', { class: 'cp-text dim' }, h('strong', {}, 'Source: '), c.source) : null,
     h('div', { id: 'cp-verdict', class: 'cp-verdict', role: 'status' }),
-    h('p', { class: 'cp-text cp-note' }, CP_NOTE));
+    h('p', { class: 'cp-text cp-note' }, c.images && !c.waterDates ? CP_NOTE_AUTO : CP_NOTE));
   renderVerdict();
 }
 /** Single-pixel HH delta at the check point, once the spot chart opened from this check point has loaded. */
@@ -1908,8 +1941,8 @@ async function goDance(name, date, layer = 'hh') {
   showTab('dance');
   await nextFrame(); // let showTab's map.resize() run first: it cancels a fly-to started before it (map stayed put)
   if (state.aoi?.name !== name) await selectArea(name);
+  if (date) selectDate(date); // date first: a per-date layer has no tiles on some passes (e.g. burn on its baseline)
   setLayer(layerAvailable(layer) ? layer : 'hh'); setOutlines(layer === 'hh');
-  if (date) selectDate(date);
 }
 /** Story -> Dance for one flood check point: same as "Explore in Dance", then selects that check point (map box,
   * check card) on its later water date and opens the spot chart at its pin, so the claim can be checked directly. */
@@ -1919,8 +1952,9 @@ async function goCheckpoint(name, id) {
   if (state.aoi?.name !== name) await selectArea(name);
   const c = cpById(id);
   if (!c) return;
-  setLayer('hh'); setOutlines(false);
-  if (c.waterDates && state.dates.includes(c.waterDates[1])) selectDate(c.waterDates[1]);
+  const later = c.waterDates?.[1] || c.radar?.date_b;
+  if (later && state.dates.includes(later)) selectDate(later);
+  setLayer(c.kind === 'burn' && layerAvailable('burn') ? 'burn' : c.radar?.layer === 'hv' ? 'hv' : 'hh'); setOutlines(false);
   selectCheckpoint(c.id);
   cpOpenSpot(c);
 }
@@ -2044,6 +2078,35 @@ function cbandBlock(c) {
     h('p', { class: 'mono fine' }, 'These pixels were picked by the L-band drop, so the L-band bar is large partly by construction; the fair test is whether C-band agrees.'),
     Math.abs(c.c_vh_median_db_burn) < Math.abs(c.l_hv_median_db_burn) && claimNode({ kind: 'hypothesis', text: 'C-band dropped less than L-band here. That fits the physics (the 24 cm wave scatters from branches and trunks, the 5.6 cm wave mostly from needles at the canopy top), but the selection above inflates the gap, so it is a hint, not a measurement.' }));
 }
+/** The whole fire, NISAR vs Sentinel-2 (scripts/nisar_fire_compare.py): images, overlap, severity, and an honest
+  * reading of where the two disagree. null until the comparison is built. */
+function fireBlock(aoi, f) {
+  if (!f || !isNum(f.both_km2) || !isNum(f.optical_km2) || !isNum(f.radar_km2)) return null;
+  const src = k => `${BASE}/${encodeURIComponent(aoi.name)}/fire-compare/${k}.png`;
+  const fig = (k, cap) => h('figure', { class: 'fire-fig' }, h('img', { src: src(k), alt: cap, loading: 'lazy' }), h('figcaption', { class: 'mono' }, cap));
+  const sev = f.dnbr_classes_km2 || {}, sevTotal = Object.values(sev).filter(isNum).reduce((a, b) => a + b, 0);
+  const SEV = [['low', '#EBCB8B'], ['moderate-low', '#D08770'], ['moderate-high', '#BF616A'], ['high', '#7A3B47']];
+  const lg = f.legend || {};
+  return h('div', { class: 'fire-cmp' },
+    h('div', { class: 'eyebrow' }, 'The whole fire · NISAR radar vs Sentinel-2 optical'),
+    h('div', { class: 'fire-figs' },
+      fig('s2_before', `SENTINEL-2 · ${fmtDate(f.s2?.before)} · BEFORE`),
+      fig('s2_after', `SENTINEL-2 · ${fmtDate(f.s2?.after)} · AFTER`),
+      fig('agreement', `AGREEMENT · NISAR ${fmtShort(f.nisar?.base)} → ${fmtShort(f.nisar?.date)}`)),
+    h('div', { class: 'fire-key mono fine' },
+      h('span', {}, h('b', { style: `background:${safeColor(lg.both || '#BF616A')}` }), `both see burn · ${fmt(f.both_km2)} km²`),
+      h('span', {}, h('b', { style: `background:${safeColor(lg.radar || '#EBCB8B')}` }), `NISAR only · ${fmt(f.radar_km2 - f.both_km2)} km²`),
+      h('span', {}, h('b', { style: `background:${safeColor(lg.optical || '#5E81AC')}` }), `Sentinel-2 only · ${fmt(f.optical_km2 - f.both_km2)} km²`)),
+    sevTotal ? h('div', { class: 'fire-sev' }, h('div', { class: 'mono fine' }, `Sentinel-2 burn severity on forest (dNBR, USGS classes) · ${fmt(sevTotal, 0)} km²`),
+      h('div', { class: 'drv-bar' }, SEV.filter(([k]) => sev[k] > 0).map(([k, c]) => h('i', { style: `flex:${sev[k]};background:${c}`, title: `${k}: ${fmt(sev[k])} km²` }))),
+      h('div', { class: 'fire-key mono fine' }, SEV.map(([k, c]) => h('span', {}, h('b', { style: `background:${c}` }), `${k} ${fmt(sev[k] || 0, 0)}`)))) : null,
+    claimNode({ kind: 'measured', text: `Of the ${fmt(f.radar_km2)} km² of forest where NISAR’s HV echo fell by ≥3 dB, Sentinel-2 independently marks ${fmt(f.radar_confirmed_pct, 0)}% as burned (dNBR ≥ 0.27). Sentinel-2 marks ${fmt(f.optical_km2)} km² of forest burned in total; NISAR’s rule flags ${fmt(f.optical_caught_pct, 0)}% of it.` }),
+    f.optical_caught_pct < 50 ? claimNode({ kind: 'hypothesis', text: 'NISAR’s ≥3 dB rule is strict on purpose (it keeps false alarms down), so it catches the canopy that was lost outright and misses much of the ground fire under standing trees, where needles scorch and turn red-brown for the camera but trunks and branches still scatter L-band. A looser radar threshold, or HV texture, would catch more at the cost of more false alarms.' }) : null,
+    f.radar_km2 - f.both_km2 > 0 ? claimNode({ kind: 'hypothesis', text: `Where only NISAR sees loss (${fmt(f.radar_km2 - f.both_km2)} km²), the radar baseline is ${fmtShort(f.nisar?.base)} but the optical one is ${fmtShort(f.s2?.before)}, so some may be earlier change; the rest could be drying soil and litter, which also lowers HV, or real branch loss that optical rates below "moderate".` }) : null,
+    h('p', { class: 'fine dim' }, `${fmt(f.forest_km2, 0)} km² of forest compared, cloud-free in both scenes and inside the NISAR swath, on a ~${f.grid_m} m grid. Forest = ESA WorldCover trees/shrub. Sentinel-2 is a different satellite (optical).`,
+      Array.isArray(f.crop_bbox) && Array.isArray(aoi.bbox) && aoi.bbox.some((v, i) => Math.abs(v - f.crop_bbox[i]) < 0.002)
+        ? ' The burn runs past the edge of this study area, so the totals cover only the part inside it.' : ''));
+}
 /** Headline number for a chapter, chosen by what actually happened there (a wildfire is not headlined by "water"). */
 function storyHeadline(summary, place) {
   const box = (label, value, unit, sub, extra) => h('div', { class: 'ch-peak' },
@@ -2073,7 +2136,7 @@ function buildChapter(aoi, i) {
   const dates = [...new Set(aoi.dates.filter(validDate))].sort(), place = placeOf(aoi);
   const color = safeColor(place?.color || '#88C0D0');
   const refs = { aoi, dates, place, badge: h('span', { class: 'badge b-proc' }), media: h('div', { class: 'ch-media-slot' }), chart: h('div', {}),
-    lede: h('p', { class: 'ch-lede' }), peak: h('div', {}), claims: h('div', { class: 'claims' }), drivers: h('div', {}), cband: h('div', {}), synthesis: h('div', {}), sites: h('div', {}),
+    lede: h('p', { class: 'ch-lede' }), peak: h('div', {}), claims: h('div', { class: 'claims' }), drivers: h('div', {}), cband: h('div', {}), fire: h('div', {}), synthesis: h('div', {}), sites: h('div', {}),
     ctaBtn: h('button', { type: 'button', class: 'btn btn-p lg' }, 'Explore in Dance'), cta3d: h('button', { type: 'button', class: 'btn lg', hidden: true }, '3D terrain view'),
     ctaNote: h('span', { class: 'mono fine', style: 'font-size:11px' }), swipeKey: null };
   const list = (title, items, cls) => items?.length ? h('div', { class: `ch-list ${cls}` }, h('div', { class: 'eyebrow' }, title), h('ul', {}, items.map(t => h('li', {}, t)))) : null;
@@ -2089,7 +2152,8 @@ function buildChapter(aoi, i) {
       h('div', { class: 'ch-text' }, refs.lede, refs.peak, refs.claims, refs.drivers, refs.cband, refs.synthesis, refs.sites,
         list('What the radar cannot tell us here', place?.cantSee, 'cant'),
         place?.next ? h('div', { class: 'ch-next' }, h('span', { class: 'eyebrow' }, 'Next with NISAR'), h('p', {}, place.next)) : null,
-        h('div', { class: 'ch-cta' }, refs.ctaBtn, refs.cta3d, refs.ctaNote))));
+        h('div', { class: 'ch-cta' }, refs.ctaBtn, refs.cta3d, refs.ctaNote))),
+    refs.fire);
   return refs;
 }
 /** Refresh badge, swipe, chart, claims, drivers and CTA of a chapter from its summary and synthesis. */
@@ -2146,17 +2210,32 @@ function updateChapter(refs) {
     getJSON(areaPath('cband', aoi)).then(c => { state.storyCband[aoi.name] = c; updateChapter(refs); }, () => {});
   }
   refs.cband.replaceChildren(...[cbandBlock(state.storyCband[aoi.name])].filter(Boolean));
+  if (!(aoi.name in state.storyFire)) { // optional whole-fire comparison (scripts/nisar_fire_compare.py)
+    state.storyFire[aoi.name] = null;
+    getJSON(areaPath('fire-compare', aoi)).then(f => { state.storyFire[aoi.name] = f; updateChapter(refs); }, () => {});
+  }
+  refs.fire.replaceChildren(...[fireBlock(aoi, state.storyFire[aoi.name])].filter(Boolean));
   refs.cta3d.onclick = () => go3d(aoi.name, openDate, openLayer);
   refs.ctaNote.textContent = `OPENS AT ${fmtShort(openDate)} · ${CODES[openLayer]}`;
-  // Flood check points (config.py, same list as the Dance tab): rough preview/Sentinel-2 candidates, each with its
-  // recorded real-data check, so the Story never presents an unverified point as confirmed.
+  // Check points (same list as the Dance tab): where NISAR's change is densest (or, for Gandak, curated flood
+  // candidates), each with real Sentinel-2 images and measurements from before and after, so a reader can see
+  // with their own eyes whether a second, optical satellite agrees. Never presented as confirmed by default.
   const cps = checkpointsOf(aoi);
-  const cpRow = c => { const b = checkpointBadge(c.status), ev = checkpointEvidenceLine(c);
-    return h('button', { type: 'button', class: 'site', onclick: () => goCheckpoint(aoi.name, c.id) },
-      h('span', { class: 'k' }, `${c.rank} · ${c.name} `, h('span', { class: `badge ${b.cls}` }, b.text)),
-      h('span', { class: 'd' }, checkpointRealCheckLine(c) || 'Not yet checked against real data'),
-      ev ? h('span', { class: 'd s2' }, `First look: ${ev} (rough, from preview images)`) : null); };
-  refs.sites.replaceChildren(...(cps.length ? [fold(`sites-${aoi.name}`, `Flood check points · ${cps.length} candidates checked against real NISAR`, h('div', { class: 'sites' }, cps.map(cpRow)), 'open')] : []));
+  const counts = cps.reduce((m, c) => { const v = c.optical_verdict || c.status; m[v] = (m[v] || 0) + 1; return m; }, {});
+  const cpCard = c => { const b = checkpointBadge(c.status), ev = checkpointEvidenceLine(c), rc = checkpointRealCheckLine(c);
+    return h('div', { class: 'cp-story' },
+      h('div', { class: 'cp-story-h' }, h('span', { class: 'cp-rank mono' }, String(c.rank)),
+        h('div', {}, h('div', { class: 'cp-story-n' }, c.name), h('div', { class: 'mono fine' }, [c.country, /^\d/.test(c.name) ? null : `${c.point[1].toFixed(3)}, ${c.point[0].toFixed(3)}`].filter(Boolean).join(' · '))),
+        h('span', { class: 'cp-story-b' }, c.realCheck ? h('span', { class: 'mono fine' }, 'RADAR PIN CHECK') : null, h('span', { class: `badge ${b.cls}` }, b.text))),
+      cpVisual(aoi, c),
+      rc ? h('p', { class: 'fine' }, rc) : null,
+      ev ? h('p', { class: 'fine dim' }, `First look (preview images): ${ev}`) : null,
+      h('button', { type: 'button', class: 'btn sm', onclick: () => goCheckpoint(aoi.name, c.id) }, 'Open this box on the map →')); };
+  const tally = ['supported', 'partial', 'not_confirmed', 'unclear'].filter(k => counts[k]).map(k => `${counts[k]} ${checkpointBadge(k).text.toLowerCase()}`).join(' · ');
+  refs.sites.replaceChildren(...(cps.length ? [h('div', { class: 'sites' },
+    h('div', { class: 'eyebrow', style: 'margin-top:4px' }, `Check points · NISAR vs Sentinel-2${tally ? ` · Sentinel-2: ${tally}` : ''}`),
+    h('div', { class: 'cp-story-grid' }, cps.slice(0, 2).map(cpCard)),
+    cps.length > 2 ? fold(`sites-${aoi.name}`, `${cps.length - 2} more check points`, h('div', { class: 'cp-story-grid' }, cps.slice(2).map(cpCard)), 'open') : null)] : []));
   refs.sites.hidden = !cps.length;
   // Every significant region's full-season timeline added up across the AOI (same endpoint as the Dance tab's
   // "What happened here" card). Fetched once per AOI, cached in state.synth.

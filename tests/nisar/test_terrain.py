@@ -104,3 +104,33 @@ def test_api_serves_cband_comparison_only_when_built(terrain_root):
     (root / AOI / "products" / "cband_compare.json").write_text('{"burn_km2": 1.5}')
     assert client.get(f"/api/nisar/{AOI}/cband").json() == {"burn_km2": 1.5}
     assert client.get("/api/nisar/..%2F..%2Fetc/cband").status_code == 404
+
+
+def test_generated_checkpoints_and_images_are_served_by_id_only(terrain_root, monkeypatch):
+    import json as _json
+    import orion.nisar.config as cfg
+    root, _, _ = terrain_root
+    monkeypatch.setitem(cfg.AOIS, AOI, {**cfg.AOIS.get(AOI, {}), "checkpoints": []})
+    prod = root / AOI / "products"
+    (prod / "checkpoints").mkdir(parents=True, exist_ok=True)
+    (prod / "checkpoints.json").write_text(_json.dumps([{"id": "x-cp1", "rank": 1, "bbox": [85, 28, 85.1, 28.1]}]))
+    (prod / "checkpoints" / "x-cp1_s2_after.png").write_bytes(b"\x89PNG fake")
+    assert [c["id"] for c in cfg.checkpoints(AOI, root)] == ["x-cp1"]
+    client = TestClient(create_app(data_root=root))
+    r = client.get(f"/api/nisar/{AOI}/checkpoints/x-cp1/s2_after.png")
+    assert r.status_code == 200 and r.content == b"\x89PNG fake" and r.headers["content-type"] == "image/png"
+    assert client.get(f"/api/nisar/{AOI}/checkpoints/x-cp1/s2_before.png").status_code == 404   # not built
+    assert client.get(f"/api/nisar/{AOI}/checkpoints/x-cp9/s2_after.png").status_code == 404   # unknown id
+    assert client.get(f"/api/nisar/{AOI}/checkpoints/x-cp1/..%2Fsummary.png").status_code == 404
+
+
+def test_fire_compare_served_when_built(terrain_root):
+    root, _, _ = terrain_root
+    client = TestClient(create_app(data_root=root))
+    assert client.get(f"/api/nisar/{AOI}/fire-compare").json() is None
+    (root / AOI / "products" / "fire_compare").mkdir(parents=True, exist_ok=True)
+    (root / AOI / "products" / "fire_compare.json").write_text('{"both_km2": 3}')
+    (root / AOI / "products" / "fire_compare" / "agreement.png").write_bytes(b"png")
+    assert client.get(f"/api/nisar/{AOI}/fire-compare").json() == {"both_km2": 3}
+    assert client.get(f"/api/nisar/{AOI}/fire-compare/agreement.png").content == b"png"
+    assert client.get(f"/api/nisar/{AOI}/fire-compare/summary.png").status_code == 404

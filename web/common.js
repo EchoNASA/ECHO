@@ -297,6 +297,8 @@ export function realCheckOf(rc) {
 export function checkpointBadge(status) {
   if (status === 'supported') return { text: 'SUPPORTED', cls: 'b-ok' };
   if (status === 'not_confirmed') return { text: 'NOT CONFIRMED', cls: 'b-err' };
+  if (status === 'partial') return { text: 'PARTLY SEEN', cls: 'b-est' };
+  if (status === 'unclear') return { text: 'TOO CLOUDY', cls: 'b-cand' };
   return { text: 'CANDIDATE', cls: 'b-cand' };
 }
 /** e.g. "Real-data check 14 Nov 2026: HH at pin −5.0 dB · water in box 9 → 40 % (estimate)"; '' if none recorded. */
@@ -318,6 +320,28 @@ export function checkpointEvidenceLine(item) {
   if (isNum(b) && isNum(a)) parts.push(`Sentinel-2 water ${km(b)} → ${km(a)} km²`);
   return parts.join(' · ');
 }
+const pct = v => `${Math.round(v)}%`;
+const sgnDb = v => `${v < 0 ? '−' : '+'}${Math.abs(v).toFixed(1)} dB`;
+/** NISAR side of a generated check point, e.g. "NISAR HV −3.9 dB (median) · 62% of the box changed". '' if absent. */
+export function checkpointRadarLine(item) {
+  const r = item?.radar;
+  if (!r || !isNum(r.changed_pct)) return '';
+  const v = r.layer === 'hv' ? r.dhv_db : r.dhh_db;
+  return `NISAR ${String(r.layer || 'hh').toUpperCase()} ${isNum(v) ? `${sgnDb(v)} (median) · ` : ''}${pct(r.changed_pct)} of the box changed`;
+}
+/** Sentinel-2 side, worded per kind of event. '' if there is no optical measurement. */
+export function checkpointOpticalLine(item) {
+  const o = item?.optical, k = item?.kind;
+  if (!o || !isNum(o.changed_pct)) return '';
+  const tail = isNum(o.clear_pct) && o.clear_pct < 90 ? ` · ${pct(o.clear_pct)} cloud-free` : '';
+  if (k === 'burn') return `Sentinel-2 dNBR: ${pct(o.changed_pct)} burned${isNum(o.moderate_pct) ? `, ${pct(o.moderate_pct)} moderate or worse` : ''}${isNum(o.median) ? ` (median ${o.median.toFixed(2)})` : ''}${tail}`;
+  if (k === 'flood') return `Sentinel-2 water ${pct(o.index_before)} → ${pct(o.index_after)} of the box${tail}`;
+  if (k === 'snow') return `Sentinel-2 snow ${pct(o.index_before)} → ${pct(o.index_after)} of the box${tail}`;
+  if (k === 'debris') return `Sentinel-2 vegetation (NDVI) ${o.index_before.toFixed(2)} → ${o.index_after.toFixed(2)} · green cover lost on ${pct(o.changed_pct)}${tail}`;
+  if (k === 'eruption') return `Sentinel-2 surface contrast ${o.contrast_before?.toFixed(2)} → ${o.contrast_after?.toFixed(2)} · ${pct(o.changed_pct)} changed by ≥25%${tail}`;
+  return `Sentinel-2 change on ${pct(o.changed_pct)} of the box${tail}`;
+}
+
 /**
  * Single-pixel verdict from a spot series: HH on `d1` minus HH on `d0`.
  * status 'drop' (delta <= -CHECK_DROP_DB), 'none', or 'nodata' (date missing from the series or null/NaN there).

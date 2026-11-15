@@ -88,7 +88,7 @@ class LegacyDirectoryProvider:
                 "stretch": cfg["stretch"],
                 "dates": [d for d, _ in dated],
                 "has_summary": has_summary,
-                "checkpoints": aoi_checkpoints(name),
+                "checkpoints": aoi_checkpoints(name, self.root),
             })
         return out
 
@@ -380,9 +380,11 @@ def create_app(
                 events_cache[aoi] = provider.events(aoi).get("features", [])
             feats = events_cache[aoi]
             try:
-                dates = sorted(provider.summary(aoi).get("dates") or [])
+                summary = provider.summary(aoi)
             except UnavailableProduct:
-                dates = []
+                summary = {}
+            dates = sorted(summary.get("dates") or [])
+            water_rules = summary.get("water_rules", True)  # off: radar-dark is mostly not water there
         except UnknownAoi:
             raise HTTPException(404, f"unknown AOI {aoi!r}")
         except UnavailableProduct as e:
@@ -394,7 +396,8 @@ def create_app(
             except UnavailableProduct:
                 continue
             try:
-                water[d] = provider.raster(aoi, "water", d).path
+                if water_rules:
+                    water[d] = provider.raster(aoi, "water", d).path
             except UnavailableProduct:
                 pass
         worldcover = None
@@ -667,6 +670,35 @@ def create_app(
     def cband(aoi: str):
         path = terrain_dir(aoi) / "products" / "cband_compare.json"
         return json.loads(path.read_text()) if path.exists() else None  # null, not 404: absence is normal
+
+    # ---- Whole-fire comparison (scripts/nisar_fire_compare.py): NISAR burn mask vs Sentinel-2 dNBR ----
+    FIRE_IMAGES = ("s2_before", "s2_after", "agreement")
+
+    @app.get("/api/nisar/{aoi}/fire-compare")
+    def fire_compare(aoi: str):
+        path = terrain_dir(aoi) / "products" / "fire_compare.json"
+        return json.loads(path.read_text()) if path.exists() else None  # null, not 404: absence is normal
+
+    @app.get("/api/nisar/{aoi}/fire-compare/{image}.png")
+    def fire_compare_image(aoi: str, image: str):
+        path = terrain_dir(aoi) / "products" / "fire_compare" / f"{image}.png"
+        if image not in FIRE_IMAGES or not path.exists():
+            raise HTTPException(404, "unknown fire comparison image")
+        return Response(path.read_bytes(), media_type="image/png", headers={"Cache-Control": "public, max-age=3600"})
+
+    # ---- Check point images (scripts/nisar_build_checkpoints.py): Sentinel-2 and NISAR crops of each box ----
+    CP_IMAGES = ("s2_before", "s2_after", "radar_before", "radar_after")
+
+    @app.get("/api/nisar/{aoi}/checkpoints/{cp_id}/{image}.png")
+    def checkpoint_image(aoi: str, cp_id: str, image: str):
+        d = terrain_dir(aoi)
+        ids = {c.get("id") for c in aoi_checkpoints(aoi, d.parent)}
+        if cp_id not in ids or image not in CP_IMAGES:
+            raise HTTPException(404, "unknown check point image")
+        path = d / "products" / "checkpoints" / f"{cp_id}_{image}.png"
+        if not path.exists():
+            raise HTTPException(404, "image not built")
+        return Response(path.read_bytes(), media_type="image/png", headers={"Cache-Control": "public, max-age=3600"})
 
     if web_dir is not None and Path(web_dir).is_dir():
         app.mount("/", StaticFiles(directory=str(web_dir), html=True), name="web")

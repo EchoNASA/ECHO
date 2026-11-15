@@ -21,7 +21,8 @@ Challenge: [Dancing with the SARs](https://www.spaceappschallenge.org/2026/chall
   places (bare-earth FABDEM), with 3D water surfaces and measured tree heights in Gandak, Rasuwa and Crosswhite.
 - **Story tab**: how radar sees change (six physical rules, each linked to a layer); one chapter per place, with a
   real before/after swipe, the season's numbers, proposed natural and human drivers, the full-season synthesis, and
-  what radar *cannot* tell us there; then cross-place sections on natural vs human drivers, limits, what NISAR makes
+  what radar *cannot* tell us there; check points in every place where NISAR's change is compared with real Sentinel-2
+  images and measurements (and, for the wildfire, the whole burn); then cross-place sections on natural vs human drivers, limits, what NISAR makes
   possible next, and every data source.
 
 Every sentence on the Story tab is tagged **Measured** (computed from NISAR), **Reported** (linked source) or
@@ -49,6 +50,7 @@ uv run python -c "from orion.nisar.build import build; build('<aoi>')"   # water
 uv run python -c "from orion.nisar import water3d; water3d.build('data/nisar/<aoi>')"
 uv run python scripts/nisar_build_vegetation.py <aoi>        # canopy height, cross-checked against UMD GLAD
 uv run python scripts/nisar_make_real_bundle.py --output-root data/nisar
+uv run python scripts/nisar_build_checkpoints.py <aoi>       # check points: NISAR vs Sentinel-2 (no login)
 ```
 
 Tests: `uv run pytest tests/nisar -m "not slow" -q` and `node --test web/`.
@@ -67,9 +69,10 @@ Tests: `uv run pytest tests/nisar -m "not slow" -q` and `node --test web/`.
 ## Data (all free and open)
 
 NISAR L2 GCOV (NASA–ISRO, via ASF DAAC) is the measurement. Context only: ESA WorldCover 2021, FABDEM (Univ. of
-Bristol), Copernicus DEM GLO-30, NASA OPERA RTC-S1 (Sentinel-1 C-band, for the wildfire's L-vs-C comparison:
-`scripts/nisar_cband_compare.py`), Meta/WRI canopy height, UMD GLAD forest height 2019, Copernicus Sentinel-2 (flood
-check-point candidates only).
+Bristol), Copernicus DEM GLO-30, Copernicus Sentinel-2 L2A (independent optical check: `scripts/nisar_build_checkpoints.py`
+for every place's check points, `scripts/nisar_fire_compare.py` for the whole fire), NASA OPERA RTC-S1 (Sentinel-1 C-band, for the wildfire's L-vs-C comparison:
+`scripts/nisar_cband_compare.py`), Meta/WRI canopy height, UMD GLAD forest height 2019. Place names © OpenStreetMap
+contributors.
 
 ## Credits
 

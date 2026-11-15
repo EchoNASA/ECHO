@@ -111,7 +111,8 @@ export const SOURCES = [
   { name: 'Meta / WRI global canopy height, 1 m', who: 'Meta & World Resources Institute', role: 'Tree heights in the 3D view', href: 'https://registry.opendata.aws/dataforgood-fb-forests/' },
   { name: 'UMD GLAD forest height 2019', who: 'University of Maryland (GEDI-calibrated)', role: 'Independent check: tree heights are drawn only when the two agree within 5 m', href: 'https://glad.umd.edu/dataset/gedi' },
   { name: 'NASA OPERA RTC-S1 (Sentinel-1 C-band VH)', who: 'NASA JPL OPERA, via ASF DAAC (a different satellite)', role: 'Different frequency, same ground: checks the wildfire’s L-band forest loss at C-band', href: 'https://www.jpl.nasa.gov/go/opera/' },
-  { name: 'Sentinel-2 imagery', who: 'ESA Copernicus (a different satellite)', role: 'First-look candidates for flood check points, never used as the measurement', href: 'https://dataspace.copernicus.eu/' },
+  { name: 'Sentinel-2 L2A imagery', who: 'ESA Copernicus via Element 84 Earth Search on AWS (a different satellite)', role: 'Independent optical check at every check point (water, burn severity, vegetation, snow, surface) and across the whole fire; never used as the measurement', href: 'https://registry.opendata.aws/sentinel-2-l2a-cogs/' },
+  { name: 'OpenStreetMap place names', who: '© OpenStreetMap contributors, via Nominatim', role: 'Names of the nearest village or feature for each check point', href: 'https://www.openstreetmap.org/copyright' },
 ];
 
 /** Optional: the team's own words (R15, personal connection). Rendered only when filled in. */

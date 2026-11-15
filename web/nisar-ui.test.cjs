@@ -357,7 +357,21 @@ test('Story check-point rows come from the AOI check points, not a hard-coded li
   assert.doesNotMatch(src, /const SITES = /);
   assert.match(src, /const cps = checkpointsOf\(aoi\);/);
   assert.match(src, /onclick: \(\) => goCheckpoint\(aoi\.name, c\.id\)/);
-  assert.match(src, /checkpointRealCheckLine\(c\) \|\| 'Not yet checked against real data'/);
+  assert.match(src, /cpVisual\(aoi, c\)/);
+});
+
+test('check point lines: radar and Sentinel-2 wording per kind, partial/cloudy badges', async () => {
+  const { checkpointRadarLine, checkpointOpticalLine, checkpointBadge } = await helpers();
+  const radar = { layer: 'hv', dhh_db: -2.7, dhv_db: -3.93, changed_pct: 61.9 };
+  assert.equal(checkpointRadarLine({ radar }), 'NISAR HV −3.9 dB (median) · 62% of the box changed');
+  assert.equal(checkpointOpticalLine({ kind: 'burn', optical: { changed_pct: 68.2, moderate_pct: 56.2, median: 0.352, clear_pct: 99.6 } }),
+    'Sentinel-2 dNBR: 68% burned, 56% moderate or worse (median 0.35)');
+  assert.equal(checkpointOpticalLine({ kind: 'snow', optical: { changed_pct: 12, index_before: 96.6, index_after: 84.4, clear_pct: 60 } }),
+    'Sentinel-2 snow 97% → 84% of the box · 60% cloud-free');
+  assert.equal(checkpointOpticalLine({ kind: 'burn', optical: null }), '');
+  assert.equal(checkpointRadarLine({}), '');
+  assert.deepEqual(checkpointBadge('partial'), { text: 'PARTLY SEEN', cls: 'b-est' });
+  assert.deepEqual(checkpointBadge('unclear'), { text: 'TOO CLOUDY', cls: 'b-cand' });
 });
 
 test('findings panel shows an area synthesis card fed by GET /{aoi}/synthesis with clickable clusters', () => {

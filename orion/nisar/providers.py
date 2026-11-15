@@ -63,7 +63,7 @@ class BundleProvider:
         out = []
         for rec in self.bundle.aoi_records:
             rec = dict(rec)
-            rec["checkpoints"] = aoi_checkpoints(rec["name"])
+            rec["checkpoints"] = aoi_checkpoints(rec["name"], getattr(self.bundle, "root", None))
             out.append(rec)
         return out
 

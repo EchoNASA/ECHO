@@ -171,10 +171,18 @@ GANDAK_CHECKPOINTS = [
 AOIS["nepal_gandak"]["checkpoints"] = GANDAK_CHECKPOINTS
 
 
-def checkpoints(name: str) -> list:
-    """Flood check points configured for an AOI ([] for unknown AOIs or none), as fresh copies."""
+def checkpoints(name: str, root=None) -> list:
+    """Check points for an AOI ([] for unknown AOIs or none), as fresh copies. When `root` is given and
+    <root>/<name>/products/checkpoints.json exists (scripts/nisar_build_checkpoints.py: radar vs Sentinel-2),
+    that file wins; otherwise the curated list in this module."""
     import copy
-    return copy.deepcopy(AOIS.get(name, {}).get("checkpoints", []))
+    if name not in AOIS:
+        return []
+    if root is not None:
+        path = Path(root) / name / "products" / "checkpoints.json"
+        if path.exists():
+            return json.loads(path.read_text())
+    return copy.deepcopy(AOIS[name].get("checkpoints", []))
 
 
 def aoi(name: str) -> dict:
