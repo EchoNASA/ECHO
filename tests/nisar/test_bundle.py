@@ -267,3 +267,21 @@ def test_real_bundle_refuses_products_built_from_another_cohort(tmp_path):
     build("nepal_gandak", data_root=data, selected_dates=cohort[:-1])
     with pytest.raises(ValueError, match="analysis cohort"):
         make_real_bundle(tmp_path, data)
+
+
+def test_served_extras_registered_but_never_hidden_files_or_granules(tmp_path):
+    """3D tiles, check points and comparisons must be registered (the R2 loader downloads only registered files);
+    a saved Earthdata login cookie, *.h5 granules and _tmp leftovers must never be."""
+    from scripts.nisar_make_real_bundle import served_extras
+    aoi = tmp_path / "x_aoi"
+    for rel in ("terrain/terrain.json", "terrain/tiles/9/1/2.png", "products/checkpoints.json",
+                "products/checkpoints/x-cp1_s2_after.png", "products/fire_compare/agreement.png",
+                "products/cband_compare.json", "context/worldcover.tif",
+                ".urs_cookies", "context/.urs_cookies", "context/_tmp.h5", "products/water3d/_tmp/a.bin",
+                "products/summary.json"):
+        (aoi / rel).parent.mkdir(parents=True, exist_ok=True)
+        (aoi / rel).write_bytes(b"x")
+    got = served_extras(aoi, tmp_path)
+    assert got == {f"x_aoi/{r}" for r in ("terrain/terrain.json", "terrain/tiles/9/1/2.png", "products/checkpoints.json",
+                                          "products/checkpoints/x-cp1_s2_after.png", "products/fire_compare/agreement.png",
+                                          "products/cband_compare.json", "context/worldcover.tif")}

@@ -33,6 +33,11 @@ COPY orion/nisar/providers.py /opt/echo/orion/nisar/providers.py
 COPY orion/nisar/r2_bundle.py /opt/echo/orion/nisar/r2_bundle.py
 COPY orion/nisar/serve.py /opt/echo/orion/nisar/serve.py
 COPY orion/nisar/style.py /opt/echo/orion/nisar/style.py
+COPY orion/nisar/terrain.py /opt/echo/orion/nisar/terrain.py
+COPY orion/nisar/water3d.py /opt/echo/orion/nisar/water3d.py
+COPY orion/nisar/swot.py /opt/echo/orion/nisar/swot.py
+COPY orion/nisar/vegetation.py /opt/echo/orion/nisar/vegetation.py
+COPY orion/nisar/water_screen.py /opt/echo/orion/nisar/water_screen.py
 COPY web/ /opt/echo/web/
 
 RUN useradd --system --uid 10001 --create-home echo \

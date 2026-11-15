@@ -1,13 +1,14 @@
 # Generated with AI assistance (Claude Code) — reviewed by lane E (orchestrator)
 """Make a small, deployable copy of data/nisar (the original is never modified).
 
-  PYTHONPATH=. uv run python scripts/nisar_slim_deploy.py data/nisar deploy/data/nisar
+  PYTHONPATH=. uv run python scripts/nisar_slim_deploy.py data/nisar data/deploy/nisar
 
 - stack/*.tif (float32 dB, the bulk): resampled to 20 m (the app's display resolution) and written as
   deflate + floating-point-predictor COGs. Summaries, events and check points were computed at full resolution
   beforehand and are copied unchanged; only live spot charts / region timelines read the 20 m stack.
 - products/*.tif (uint8 masks, stored uncompressed): same pixels, deflate COGs.
-- everything else under each AOI is copied as is; *.h5 leftovers, _scratch and _tmp* files are skipped.
+- everything else under each AOI is copied as is; *.h5 leftovers, _scratch, _tmp* and hidden files (e.g. a
+  saved Earthdata login cookie) are skipped.
 Then the bundle manifest (checksums) is rebuilt for the new files.
 """
 import shutil
@@ -49,6 +50,8 @@ def main(src_root, dst_root):
     for path in sorted(src_root.rglob("*")):
         rel = path.relative_to(src_root)
         if path.is_dir() or any(part.startswith(SKIP) for part in rel.parts) or path.suffix == ".h5":
+            continue
+        if any(part.startswith(".") for part in rel.parts):  # hidden files, e.g. an Earthdata login cookie
             continue
         dst = dst_root / rel
         dst.parent.mkdir(parents=True, exist_ok=True)

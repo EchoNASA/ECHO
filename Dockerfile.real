@@ -10,6 +10,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     ECHO_DATA_MODE=real \
+    ECHO_REAL_SOURCE=local \
     ECHO_BUNDLE_ROOT=/opt/echo/data/nisar \
     NISAR_DATA=/opt/echo/data/nisar \
     ECHO_WEB_DIR=/opt/echo/web \

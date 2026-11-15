@@ -204,6 +204,28 @@ def build_aoi_entry(aoi_name: str, root: Path, bundle_root: Path):
     }, {f: {} for f in []}  # (file registry filled by caller from referenced paths)
 
 
+# Everything else the API serves straight from an AOI folder (3D terrain/water/trees, land cover and DEM for the
+# region stories and terrain probe, check points + images, fire / C-band comparisons). Registered so the bundle
+# is complete: the R2 loader downloads exactly the registered files.
+SERVED_DIRS = ("terrain", "context", "products/water3d", "products/veg3d", "products/checkpoints",
+               "products/fire_compare")
+SERVED_FILES = ("products/checkpoints.json", "products/fire_compare.json", "products/cband_compare.json")
+
+
+def served_extras(aoi_dir: Path, bundle_root: Path):
+    """Relative paths of served extras under aoi_dir. Never hidden files (e.g. an Earthdata login cookie left by a
+    download), *.h5 granules or _tmp*/_scratch leftovers."""
+    out = set()
+    for d in SERVED_DIRS:
+        for p in (aoi_dir / d).rglob("*") if (aoi_dir / d).is_dir() else ():
+            rel = p.relative_to(aoi_dir)
+            if p.is_file() and not any(part.startswith((".", "_tmp", "_scratch")) for part in rel.parts) \
+                    and p.suffix != ".h5":
+                out.add(p.relative_to(bundle_root).as_posix())
+    out.update((aoi_dir / f).relative_to(bundle_root).as_posix() for f in SERVED_FILES if (aoi_dir / f).is_file())
+    return out
+
+
 def make_real_bundle(output_root, data_root_override=None):
     bundle_root = Path(output_root).resolve()
     bundle_root.mkdir(parents=True, exist_ok=True)
@@ -237,6 +259,7 @@ def make_real_bundle(output_root, data_root_override=None):
             referenced.add(a["summary_path"])
         if a["events_path"]:
             referenced.add(a["events_path"])
+        referenced.update(served_extras(bundle_root / a["name"], bundle_root))
     files = {name: {"sha256": _sha(bundle_root / name), "bytes": (bundle_root / name).stat().st_size}
              for name in sorted(referenced)}
 

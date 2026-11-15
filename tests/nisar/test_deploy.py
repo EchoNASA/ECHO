@@ -8,7 +8,7 @@ import os
 import pytest
 from fastapi import HTTPException
 
-from orion.nisar.bundle import Bundle
+from orion.nisar.bundle import Bundle, InvalidBundle
 from orion.nisar.providers import DemoProvider
 from orion.nisar.api import create_app
 from scripts.nisar_make_demo import make_demo
@@ -173,3 +173,19 @@ def test_fetch_all_allowlist_and_budget_refuse_before_download(tmp_path):
         gandak,
         stack_dir=tmp_path,
     )
+
+
+def test_local_real_source_is_explicit_and_still_validated(monkeypatch, tmp_path):
+    """ECHO_REAL_SOURCE=local is opt-in only: it loads ECHO_BUNDLE_ROOT with checksums and still refuses a demo
+    bundle or a missing folder; it never needs (or touches) R2."""
+    from orion.nisar.serve import create_serving_app
+    monkeypatch.setenv("ECHO_DATA_MODE", "real")
+    monkeypatch.setenv("ECHO_REAL_SOURCE", "local")
+    monkeypatch.setenv("ECHO_WEB_DIR", str(tmp_path / "missing-web"))
+    monkeypatch.delenv("R2_ENDPOINT_URL", raising=False)
+    monkeypatch.setenv("ECHO_BUNDLE_ROOT", str(tmp_path / "nope"))
+    with pytest.raises(RuntimeError, match="not a directory"):
+        create_serving_app()
+    monkeypatch.setenv("ECHO_BUNDLE_ROOT", str(make_demo(tmp_path / "bundle", seed=29)))
+    with pytest.raises(InvalidBundle, match="mode=.real."):  # a synthetic bundle is never served as real
+        create_serving_app()

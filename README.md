@@ -33,7 +33,7 @@ Every sentence on the Story tab is tagged **Measured** (computed from NISAR), **
 
 ```bash
 uv sync                                    # Python 3.12
-ECHO_BUNDLE_ROOT=data/nisar ECHO_DATA_MODE=real ECHO_WEB_DIR=web \
+ECHO_BUNDLE_ROOT=data/nisar ECHO_DATA_MODE=real ECHO_REAL_SOURCE=local ECHO_WEB_DIR=web \
   uv run uvicorn orion.nisar.serve:app --host 127.0.0.1 --port 8020
 # open http://127.0.0.1:8020/
 ```
@@ -62,6 +62,12 @@ PYTHONPATH=. uv run python scripts/nisar_slim_deploy.py data/nisar data/deploy/n
 docker build -f Dockerfile.real -t echo-real .
 docker run -d -p 7860:7860 -v "$PWD/data/deploy/nisar:/opt/echo/data/nisar:ro" echo-real
 ```
+
+Production (`Dockerfile.nisar.prod`, published by `.github/workflows/nisar-production.yml`) downloads the same bundle
+from a private Cloudflare R2 bucket at startup (`R2_ENDPOINT_URL`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`,
+`R2_SECRET_ACCESS_KEY`) and verifies every checksum before serving. Upload only the files registered in
+`data/deploy/nisar/bundle.json` (plus `bundle.json` itself). Real mode without R2 refuses to start unless
+`ECHO_REAL_SOURCE=local` is set explicitly (local runs and `Dockerfile.real`).
 
 The slim copy stores the radar stacks at 20 m (the app's display resolution) and compresses every layer; all
 findings, check points and comparisons were computed at full resolution beforehand and are unchanged. Any host

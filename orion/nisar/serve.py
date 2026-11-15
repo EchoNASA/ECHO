@@ -12,8 +12,11 @@ Environment variables:
   ECHO_EXPECTED_DATASET_VERSION:
                     Optional expected SHA-256 manifest version for real data.
 
-Real mode requires private R2 configuration. It never falls back to a local
-or demo bundle if R2 configuration is missing.
+  ECHO_REAL_SOURCE: Set to 'local' to serve a local real bundle from
+                    ECHO_BUNDLE_ROOT (checksums verified) instead of R2.
+
+Real mode requires private R2 configuration unless ECHO_REAL_SOURCE=local is
+set explicitly. It never falls back to a local or demo bundle on its own.
 """
 
 import os
@@ -41,7 +44,18 @@ def create_serving_app():
 
     bundle_root = Path(bundle_root_str).resolve()
 
-    if data_mode == "real":
+    if data_mode == "real" and os.environ.get("ECHO_REAL_SOURCE", "").lower() == "local":
+        # Explicit opt-in (never a fallback): serve a local real bundle, checksums verified, e.g. for development
+        # or a single-machine deployment with the data on disk (Dockerfile.real).
+        if not bundle_root.is_dir():
+            raise RuntimeError(f"ECHO_REAL_SOURCE=local but ECHO_BUNDLE_ROOT is not a directory: {bundle_root}")
+        bundle = Bundle.load(bundle_root, verify_checksums=True)
+        expected_version = os.environ.get("ECHO_EXPECTED_DATASET_VERSION")
+        if expected_version and bundle.metadata.dataset_version != expected_version:
+            raise RuntimeError(f"Dataset version mismatch: expected {expected_version}, "
+                               f"got {bundle.metadata.dataset_version}")
+        provider = RealProvider(bundle)
+    elif data_mode == "real":
         # Production real-data mode must use the configured private R2 store.
         if not os.environ.get("R2_ENDPOINT_URL"):
             raise RuntimeError(
