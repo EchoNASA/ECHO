@@ -45,7 +45,7 @@ jobs:
       - name: Run tests
         run: |
           uv run pytest tests/nisar -m "not slow" -q
-          node --test web/
+          node --test web/*.test.cjs
 
       # 6. Validate production Docker configuration
       - name: Validate production Dockerfile
