@@ -2033,17 +2033,16 @@ function cbandBlock(c) {
   const row = (label, sub, v, color) => h('div', { class: 'cb-row' }, h('div', {}, h('div', { class: 'cb-k' }, label), h('div', { class: 'mono fine' }, sub)),
     h('div', { class: 'cb-track' }, h('i', { style: `width:${Math.min(100, 100 * Math.abs(v) / max)}%;background:${color}` })), h('span', { class: 'mono cb-v' }, fmtDeltaDb(v)));
   const [l0, l1] = c.l_band.dates, [c0, c1] = c.c_band.dates;
-  const gap = Math.abs(c.l_hv_median_db_burn) - Math.abs(c.c_vh_median_db_burn); // > 1 dB: L saw more; < -1: C saw more
+  const share = v => `${Math.round(100 * v)}%`;
   return h('div', { class: 'cband' },
     h('div', { class: 'eyebrow' }, 'Different frequency, same ground'),
-    h('p', { class: 'cb-lede' }, `Where NISAR says forest lost its echo (${fmt(c.burn_km2, 1)} km²), how much did each radar’s cross-polarised echo change? Median change:`),
+    h('p', { class: 'cb-lede' }, `Where NISAR says forest lost its echo (${fmt(c.burn_km2, 1)} km²), did a different satellite, on a different wavelength, see it too? Median change in the cross-polarised echo:`),
     row('L-band HV · NISAR', `24 cm · ${fmtShort(l0)} → ${fmtShort(l1)}`, c.l_hv_median_db_burn, '#BF616A'),
     row('C-band VH · Sentinel-1', `5.6 cm · a different satellite · ${fmtShort(c0)} → ${fmtShort(c1)}`, c.c_vh_median_db_burn, '#88C0D0'),
-    isNum(c.l_hv_median_db_forest) && isNum(c.c_vh_median_db_forest) ? h('p', { class: 'mono fine' }, `On the rest of the forest (control): L ${fmtDeltaDb(c.l_hv_median_db_forest)} · C ${fmtDeltaDb(c.c_vh_median_db_forest)}. C-band also fell ≥3 dB on ${Math.round(100 * c.c_vh_drop_share_burn)}% of the L-band burn pixels (${Math.round(100 * c.c_vh_drop_share_forest)}% elsewhere).`) : null,
-    claimNode({ kind: 'hypothesis', text: gap > 1
-      ? 'The longer L-band wave reaches branches and trunks, so it registers the loss of woody volume that the short C-band wave, scattering mostly from needles and leaves at the canopy top, only partly sees. That is why NISAR uses L-band for forests.'
-      : gap < -1 ? 'Here C-band changed more than L-band: the loss was mostly in the needles and leaves at the canopy top (scorch), while branches and trunks, which L-band sees, largely remained.'
-        : 'Here both bands changed by a similar amount, so the loss reached the canopy top as well as the branches; the two satellites agree.' }));
+    isNum(c.c_vh_drop_share_burn) && isNum(c.c_vh_drop_share_forest) ? claimNode({ kind: 'measured',
+      text: `Sentinel-1 also lost at least 3 dB on ${share(c.c_vh_drop_share_burn)} of these pixels, against ${share(c.c_vh_drop_share_forest)} on the rest of the forest (L ${fmtDeltaDb(c.l_hv_median_db_forest)}, C ${fmtDeltaDb(c.c_vh_median_db_forest)} there): two independent radars agree this ground changed.` }) : null,
+    h('p', { class: 'mono fine' }, 'These pixels were picked by the L-band drop, so the L-band bar is large partly by construction; the fair test is whether C-band agrees.'),
+    Math.abs(c.c_vh_median_db_burn) < Math.abs(c.l_hv_median_db_burn) && claimNode({ kind: 'hypothesis', text: 'C-band dropped less than L-band here. That fits the physics (the 24 cm wave scatters from branches and trunks, the 5.6 cm wave mostly from needles at the canopy top), but the selection above inflates the gap, so it is a hint, not a measurement.' }));
 }
 /** Headline number for a chapter, chosen by what actually happened there (a wildfire is not headlined by "water"). */
 function storyHeadline(summary, place) {

@@ -67,7 +67,8 @@ Tests: `uv run pytest tests/nisar -m "not slow" -q` and `node --test web/`.
 ## Data (all free and open)
 
 NISAR L2 GCOV (NASA–ISRO, via ASF DAAC) is the measurement. Context only: ESA WorldCover 2021, FABDEM (Univ. of
-Bristol), Copernicus DEM GLO-30, Meta/WRI canopy height, UMD GLAD forest height 2019, Copernicus Sentinel-2 (flood
+Bristol), Copernicus DEM GLO-30, NASA OPERA RTC-S1 (Sentinel-1 C-band, for the wildfire's L-vs-C comparison:
+`scripts/nisar_cband_compare.py`), Meta/WRI canopy height, UMD GLAD forest height 2019, Copernicus Sentinel-2 (flood
 check-point candidates only).
 
 ## Credits
